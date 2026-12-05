@@ -228,71 +228,18 @@ export function plotOf(ranges: readonly RangeBin[], shares: readonly number[], f
   return { edges, fit, curve, low, high, bars, line, marketPeak }
 }
 
-// A person's own view is held as how it differs from the market: for each range, how many times the market's chance
-// they give it. Any shape the strikes can tell apart, two peaks included. Held this way, a view left alone is the market
-// exactly, and the book's tick-by-tick noise never reads as a disagreement.
-// ponytail: the same floor as the orders use for a range the market prices at nothing.
-const leastShare = 0.001
-// ponytail: where the market sees almost nothing a view can stand this many times as tall, no more; a far tail drawn
-// taller would put the whole stake on a sliver.
-const TALLEST = 25
-const centres = (ranges: readonly RangeBin[]) => {
-  const edges = rangeEdges(ranges), reach = edges.length > 1 ? (edges[edges.length - 1] - edges[0]) / (edges.length - 1) : edges[0] / 2
-  return ranges.map(range => range.lower === null ? range.upper! - reach / 2 : range.upper === null ? range.lower + reach / 2 : (range.lower + range.upper) / 2)
-}
+// On top of the smooth curve a view can carry a bend: for each range, a multiple of the chance the curve gives it. This is
+// what lets a view say two peaks, a shelf or a dip, which the curve's four numbers cannot.
 const normal = (shares: readonly number[]) => { const total = shares.reduce((sum, share) => sum + share, 0); return shares.map(share => share / total) }
-
-/** The share per range a view gives, against these market shares. */
-export const sharesOfView = (market: readonly number[], view: readonly number[]) => normal(market.map((share, index) => share * view[index]))
-/** The view that gives these shares: each range's share as a multiple of the market's, scaled so the view's shares add to one. */
-export function viewOfShares(market: readonly number[], shares: readonly number[]): number[] {
-  const view = shares.map((share, index) => Math.min(TALLEST, Math.max(0, share) / Math.max(market[index], leastShare)))
-  const total = market.reduce((sum, share, index) => sum + share * view[index], 0)
-  return view.map(ratio => ratio / total)
-}
-
-/** A view at any price: its multiple of the market's chance, eased from one range's middle to the next. */
-export function viewRatio(ranges: readonly RangeBin[], view: readonly number[]): (price: number) => number {
-  const at = centres(ranges)
+/** The curve's share per range with a bend applied. */
+export const bent = (shares: readonly number[], bend: readonly number[]) => normal(shares.map((share, index) => share * bend[index]))
+/** A bend at any price, eased from one range's middle to the next, to draw the bent curve. */
+export function bendAt(ranges: readonly RangeBin[], bend: readonly number[]): (price: number) => number {
+  const edges = rangeEdges(ranges), reach = edges.length > 1 ? (edges[edges.length - 1] - edges[0]) / (edges.length - 1) : edges[0] / 2
+  const at = ranges.map(range => range.lower === null ? range.upper! - reach / 2 : range.upper === null ? range.lower + reach / 2 : (range.lower + range.upper) / 2)
   return price => {
     const next = at.findIndex(centre => centre >= price)
-    if (next <= 0) return view[next < 0 ? view.length - 1 : 0]
-    return view[next - 1] + (view[next] - view[next - 1]) * (price - at[next - 1]) / (at[next] - at[next - 1])
+    if (next <= 0) return bend[next < 0 ? bend.length - 1 : 0]
+    return bend[next - 1] + (bend[next] - bend[next - 1]) * (price - at[next - 1]) / (at[next] - at[next - 1])
   }
-}
-
-/** A view as a distribution of price: exact at each strike, the market curve's shape inside a range. */
-export function viewCurve(ranges: readonly RangeBin[], shares: readonly number[], market: PriceCurve): PriceCurve {
-  const cdf = (price: number) => price > 0 ? 1 - smoothShareAtOrAbove(ranges, shares, market.cdf, price) : 0
-  return {
-    cdf,
-    quantile: probability => {
-      let low = Math.log(market.quantile(1e-6)), high = Math.log(market.quantile(1 - 1e-6))
-      for (let step = 0; step < 40; step++) { const middle = (low + high) / 2; if (cdf(Math.exp(middle)) < probability) low = middle; else high = middle }
-      return Math.exp((low + high) / 2)
-    },
-  }
-}
-
-/**
- * One touch of the brush: under it, the view's line moves `pull` of the way to the height `density` (chance per
- * dollar), and the line within `reach` follows by less the further it is. Every range is drawn toward the brush's own
- * height, so a stroke leaves the line where the hand went. The rest gives or takes chance in proportion, so the whole
- * still adds to one. `market` is the market's shares, `height` the height of its curve.
- */
-export function brush(ranges: readonly RangeBin[], market: readonly number[], height: (price: number) => number, view: readonly number[], price: number, density: number, reach: number, pull: number): number[] {
-  const at = centres(ranges), floor = Math.max(...at.map(height)) / 1000
-  const next = view.map((ratio, index) => {
-    const toward = Math.exp(-(((at[index] - price) / reach) ** 2) / 2) * pull
-    return Math.min(TALLEST, Math.max(0, ratio + toward * (density / Math.max(height(at[index]), floor) - ratio)))
-  })
-  const total = market.reduce((sum, share, index) => sum + share * next[index], 0)
-  return next.map(ratio => ratio / total)
-}
-
-/** A view moved and stretched whole: every price multiplied by `times`, and the spread around its median scaled by `spread`. */
-export function remap(ranges: readonly RangeBin[], shares: readonly number[], view: readonly number[], market: PriceCurve, times: number, spread: number): number[] {
-  const curve = viewCurve(ranges, sharesOfView(shares, view), market), median = curve.quantile(.5)
-  const before = (price: number | null, open: number) => price === null ? open : curve.cdf(median * (price / times / median) ** (1 / spread))
-  return viewOfShares(shares, ranges.map(range => Math.max(0, before(range.upper, 1) - before(range.lower, 0))))
 }

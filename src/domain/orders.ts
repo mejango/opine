@@ -79,6 +79,25 @@ export function targetAtStrikes(ranges: readonly RangeBin[], market: readonly nu
   return rangeEdges(ranges).map((strike, index) => ({ strike, value: values[index] - least }))
 }
 
+/**
+ * The bend that moves the profit line at one strike by about `dollars`: the two ranges beside the strike are given more
+ * or less chance, which is what the target payoff there is made of. `pnl` is the profit line as it stands, used to
+ * turn dollars into chance. `plain` is the curve's own share per range and `mine` the same with the bend so far.
+ * Null when the line is flat and gives no scale.
+ */
+export function liftAt(ranges: readonly RangeBin[], market: readonly number[], plain: readonly number[], mine: readonly number[], pnl: (price: number) => number, strike: number, dollars: number): number[] | null {
+  const knots = targetAtStrikes(ranges, market, mine)
+  const high = knots.reduce((best, knot) => knot.value > best.value ? knot : best), low = knots.reduce((best, knot) => knot.value < best.value ? knot : best)
+  const perUnit = (pnl(high.strike) - pnl(low.strike)) / (high.value - low.value)
+  if (!(perUnit > 0) || !Number.isFinite(perUnit)) return null
+  const at = knots.reduce((best, knot, index) => Math.abs(knot.strike - strike) < Math.abs(knots[best].strike - strike) ? index : best, 0)
+  return mine.map((share, index) => {
+    const floored = Math.max(market[index], FLOOR)
+    const next = index === at || index === at + 1 ? Math.max(0, share / floored + dollars / perUnit) * floored : share
+    return next / Math.max(plain[index], 1e-12)
+  })
+}
+
 /** The largest payoff below the target that never bends downward: the part of it that needs no option sold. */
 export function lowerHull(knots: readonly Knot[]): Knot[] {
   const hull: Knot[] = []

@@ -129,24 +129,21 @@ The person's own wallet and their own Derive account do everything; no server of
 - **Testing:** `scripts/testnet-walk.ts` walks all of it on Derive's testnet with a throwaway key and refuses to run on mainnet.
 
 
-## A free view, and shaping the profit chart (2026-12-05, branch `free-curve`)
+## Shaping the profit chart (2026-12-05, branch `free-curve`, not finished)
 
 **Why:** a tester asked to shape the profit chart and have the curve follow. jango: the curve may be less than smooth,
 two peaks included.
 
-**Approaches:** (A) hold the view as one number per strike range; (B) keep the smooth curve and add local bumps;
-(C) mix two smooth curves. jango picked A: it is the only one where the chart and the profit line are exact views of
-the same thing. B lands the profit line only near the hand, C gives two peaks and nothing else.
+**Tried and rejected, same day:** holding the whole view as one number per strike range and painting it with a brush
+(commit `1ce5e27`). It could say two peaks, but jango found drawing with it worse than the curve gestures. The gestures
+stay: see `CURVE_GESTURES_V1.md`.
 
-**How it works**
-- The view is, for each range, how many times the market's chance the person gives it (`mine: number[]`, all ones when
-  untouched). The orders already consumed exactly this ratio (`targetAtStrikes`). Held as a ratio, not as shares, so the
-  book's noise never reads as a disagreement and the line does not move when the market ticks.
-- The line drawn is the market's fitted curve times the view, eased between range middles (`viewRatio`).
-- One finger or the mouse paints: under the brush the line moves toward the pointer's height, neighbours follow
-  (`brush`). Arrow keys and pinches move or stretch the whole view (`remap`).
-- A held position opens as its exact view (`sharesFromHeld` then `viewOfShares`), no refit.
-- The first gestures are recorded in `CURVE_GESTURES_V1.md` and kept at the tag `curve-gestures-v1`.
+**Where it stands:** the curve and its gestures are unchanged. On top of the curve the view carries a bend, a multiple
+per strike range (`bent`, `bendAt`), which a drag on the profit line sets (`liftAt`). The curve on the main chart
+follows the drag. The profit line often does not: `prepare` keeps at most six orders and drops the weakest bends by
+size, so a lift where the market gives a lot of chance (expensive, few contracts) is dropped in favour of cheap bends
+in the tails. Measured on ETH: a lift at $1,087 grew a tall second peak on the chart while the profit there stayed at
+the full loss, with all six orders between $1,250 and $1,950.
 
-**Next, not built:** dragging the profit line. At a strike, the drag raises or lowers the view in the two ranges beside
-it, and the profit line is redrawn from the view.
+**What a working version needs:** the dragged strike pinned, so `prepare` never drops it, and the other bends give way.
+Not built.

@@ -1,9 +1,9 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
 import { cached } from '@/lib/derive'
-import { change, costNow, partOf, decompose, holding, prepare, sharesFromHeld, SLIPPAGE, targetAtStrikes, volAtPrice, type BookOption, type HeldLeg, type Knot } from '@/domain/orders'
+import { liftAt, change, costNow, partOf, decompose, holding, prepare, sharesFromHeld, SLIPPAGE, targetAtStrikes, volAtPrice, type BookOption, type HeldLeg, type Knot } from '@/domain/orders'
 import { byOrderliness, impliedDistribution, normalCdf, sharesWithBids, type OptionQuote } from '@/domain/implied'
-import { brush, remap, sharesOfView, viewCurve, viewOfShares, viewRatio, CURVE_TOLERANCE, curveFromShares, curveGap, fitShares, LOOSEST_CURVE, lean, middlePrice, movedShareAtOrAbove, peak, tilt, priceCurve, rangeEdges, rangesFromBoundaries, reshape, shareAtOrAbove, smoothShareAtOrAbove } from '@/domain/ranges'
+import { bent, bendAt, CURVE_TOLERANCE, curveFromShares, curveGap, fitShares, LOOSEST_CURVE, lean, middlePrice, movedShareAtOrAbove, peak, tilt, priceCurve, rangeEdges, rangesFromBoundaries, reshape, shareAtOrAbove, smoothShareAtOrAbove } from '@/domain/ranges'
 import { depth, parseChain, parseExpiries } from '@/lib/derive-wire'
 
 const flat = (strikes: number[], iv: number): OptionQuote[] => strikes.map(strike => ({ strike, type: 'C', bidIv: iv - .01, askIv: iv + .01, markIv: iv }))
@@ -420,28 +420,19 @@ describe('cached', () => {
   })
 })
 
-describe('a view held as multiples of the market', () => {
-  const ranges = rangesFromBoundaries([80, 90, 100, 110, 120]), market = [.05, .15, .3, .3, .15, .05], untouched = market.map(() => 1)
-  const curve = curveFromShares(ranges, market)!
-  it('brushes a second peak in, keeps the whole at one, and lands the line where the brush is', () => {
-    const height = (price: number) => (curve.cdf(price + .5) - curve.cdf(price - .5))
-    let view = untouched
-    for (let touch = 0; touch < 30; touch++) view = brush(ranges, market, height, view, 85, 3 * height(85), 4, .35)
-    const mine = sharesOfView(market, view)
-    expect(mine.reduce((sum, share) => sum + share, 0)).toBeCloseTo(1, 9)
-    // Giving one place more takes a little from all of it, so the line settles just under the brush.
-    expect(viewRatio(ranges, view)(85)).toBeGreaterThan(2.7)
-    expect(viewRatio(ranges, view)(85)).toBeLessThanOrEqual(3)
-    // Two peaks: the brushed range stands above its neighbour, and the far side has sunk below the market.
-    expect(view[1]).toBeGreaterThan(view[2])
-    expect(mine[4]).toBeLessThan(market[4])
-  })
-  it('is the market when untouched, whatever the market does, and moves whole', () => {
-    expect(sharesOfView([.1, .2, .3, .2, .1, .1], untouched)).toEqual([.1, .2, .3, .2, .1, .1])
-    viewOfShares(market, market).forEach(ratio => expect(ratio).toBeCloseTo(1, 9))
-    const higher = sharesOfView(market, remap(ranges, market, untouched, curve, 1.1, 1))
-    expect(higher.reduce((sum, share) => sum + share, 0)).toBeCloseTo(1, 9)
-    expect(viewCurve(ranges, higher, curve).quantile(.5)).toBeGreaterThan(viewCurve(ranges, market, curve).quantile(.5))
-    remap(ranges, market, untouched, curve, 1, 1).forEach(ratio => expect(ratio).toBeCloseTo(1, 6))
+describe('bending a view from the profit line', () => {
+  const ranges = rangesFromBoundaries([80, 90, 100, 110, 120]), market = [.05, .15, .3, .3, .15, .05]
+  it('lifts the payoff at the strike it is asked to, by about what is asked, and leaves a second peak', () => {
+    const mine = [.02, .08, .25, .35, .22, .08], before = targetAtStrikes(ranges, market, mine)
+    // A profit line that is the target itself at ten dollars a unit.
+    const pnl = (price: number) => 10 * before.find(knot => knot.strike === price)!.value
+    const bend = liftAt(ranges, market, mine, mine, pnl, 91, 5)!
+    const after = targetAtStrikes(ranges, market, bent(mine, bend))
+    const rise = (strike: number) => after.find(knot => knot.strike === strike)!.value - before.find(knot => knot.strike === strike)!.value
+    expect(rise(90) - rise(110)).toBeGreaterThan(.4)
+    expect(rise(90) - rise(110)).toBeLessThan(.6)
+    expect(bent(mine, bend).reduce((sum, share) => sum + share, 0)).toBeCloseTo(1, 9)
+    expect(bendAt(ranges, bend)(85)).toBeGreaterThan(bendAt(ranges, bend)(115))
+    bent(mine, mine.map(() => 1)).forEach((share, index) => expect(share).toBeCloseTo(mine[index], 12))
   })
 })

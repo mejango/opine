@@ -2,7 +2,7 @@
 
 import { TRADING } from '@/lib/derive-wire'
 import { Execute } from './Execute'
-import { useId, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import { Pick } from './Pick'
 import { partOf, SLIPPAGE, type Prepared, type Refusal } from '@/domain/orders'
 import { formatPrice } from '@/domain/ranges'
@@ -20,7 +20,9 @@ const REFUSALS: Record<Refusal['refused'], string> = {
  * The trade behind a drawn shape: the amount, take or rest, what the prepared orders win or lose at each price, the
  * orders themselves, and the button that would send them. Drawn on the chart's own price axis.
  */
-export function Trade({ prepared, live, onRequote, amount, onAmount, mode, onMode, tick, x, width, left, right, low, high, now, changing, snapshot, onTraded }: {
+export function Trade({ onLift, prepared, live, onRequote, amount, onAmount, mode, onMode, tick, x, width, left, right, low, high, now, changing, snapshot, onTraded }: {
+  /** Dragging the profit line up or down at a price asks for this many dollars more or less there. */
+  onLift?: (price: number, dollars: number) => void
   /** The person already holds a position here: the orders are the difference, and the numbers are the whole position's. */
   changing?: boolean
   snapshot?: Record<string, number>
@@ -47,6 +49,9 @@ export function Trade({ prepared, live, onRequote, amount, onAmount, mode, onMod
 }) {
   const clip = `pnl${useId().replace(/\W/g, '')}`
   const [pressed, setPressed] = useState(false)
+  // A drag on the profit line: where it was grabbed, and the scale as it stood, so the drawing does not rescale under the hand.
+  const lifting = useRef<{ price: number; y: number } | null>(null)
+  const [scale, setScale] = useState<{ ceiling: number; floor: number } | null>(null)
   // A sign-in, deposit or order under way keeps its button in place even if the quote goes stale meanwhile.
   const [engaged, setEngaged] = useState(false)
   // The price under the pointer on the profit drawing, to read the outcome there.
@@ -84,7 +89,8 @@ export function Trade({ prepared, live, onRequote, amount, onAmount, mode, onMod
       const values = prices.map(ready.pnl)
       const PANEL = 150, top = 12, bottom = PANEL - 12
       // A long shot's profit is cut off at eight times the cost, so the loss stays visible.
-      const ceiling = Math.max(1, Math.min(Math.max(...values), Math.max(ready.cost, ready.maxLoss) * 8)), floor = Math.min(0, ...values)
+      const ceiling = scale?.ceiling ?? Math.max(1, Math.min(Math.max(...values), Math.max(ready.cost, ready.maxLoss) * 8)), floor = scale?.floor ?? Math.min(0, ...values)
+      const drop = () => { lifting.current = null; setScale(null) }
       const y = (value: number) => Math.round((top + (ceiling - Math.min(ceiling, value)) / (ceiling - floor) * (bottom - top)) * 100) / 100
       // One order's bend: its line with what it costs or pays up front left out, so it sits on zero where the option is worth nothing.
       const whole = part && partOf(part), side = part && (part.option.type === 'C' ? 'above' : 'below')
@@ -109,9 +115,26 @@ export function Trade({ prepared, live, onRequote, amount, onAmount, mode, onMod
           <div><dt>{mode === 'take' ? 'Max loss' : 'Max loss if all fill'}</dt><dd className="loss">{round(ready.maxLoss + slip)}</dd></div>
           <div><dt>Max profit</dt><dd className={ready.maxProfit < 0 ? 'loss' : 'profit'}>{Number.isFinite(ready.maxProfit) ? round(ready.maxProfit) : 'No limit'}</dd></div>
         </dl>
-        <svg className="trade-chart" viewBox={`0 0 ${width} ${PANEL}`} role="img"
+        <svg className="trade-chart" data-liftable={onLift ? 'true' : undefined} viewBox={`0 0 ${width} ${PANEL}`} role="img"
+          onPointerDown={event => {
+            // ponytail: mouse and pen only; a finger here scrolls the page. A hold-then-drag like the big chart's is the upgrade.
+            if (!onLift || event.button !== 0 || event.pointerType === 'touch') return
+            const bounds = event.currentTarget.getBoundingClientRect()
+            const across = ((event.clientX - bounds.left) / bounds.width * width - left) / (width - left - right)
+            lifting.current = { price: low + Math.min(1, Math.max(0, across)) * (high - low), y: event.clientY }
+            setScale({ ceiling, floor })
+            event.currentTarget.setPointerCapture(event.pointerId)
+          }}
+          onPointerUp={drop} onPointerCancel={drop} onLostPointerCapture={drop}
           onPointerMove={event => {
             const bounds = event.currentTarget.getBoundingClientRect()
+            const grab = lifting.current
+            if (grab && onLift) {
+              // The line at the grabbed price follows the pointer up and down, dollar for dollar on this drawing's scale.
+              onLift(grab.price, (grab.y - event.clientY) / bounds.height * PANEL / (bottom - top) * (ceiling - floor))
+              grab.y = event.clientY
+              return setProbe(grab.price)
+            }
             const across = ((event.clientX - bounds.left) / bounds.width * width - left) / (width - left - right)
             setProbe(low + Math.min(1, Math.max(0, across)) * (high - low))
           }}

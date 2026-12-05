@@ -1,4 +1,4 @@
-# Curve gestures, first version (retired 2026-12-05)
+# Curve gestures, first version (kept: the brush that replaced them on 2026-12-05 was rejected the same day)
 
 The code is kept whole at the git tag `curve-gestures-v1`. To go back: `git checkout curve-gestures-v1 -- src test`.
 
