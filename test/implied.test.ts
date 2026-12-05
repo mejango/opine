@@ -3,7 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { cached } from '@/lib/derive'
 import { change, costNow, partOf, decompose, holding, prepare, sharesFromHeld, SLIPPAGE, targetAtStrikes, volAtPrice, type BookOption, type HeldLeg, type Knot } from '@/domain/orders'
 import { byOrderliness, impliedDistribution, normalCdf, sharesWithBids, type OptionQuote } from '@/domain/implied'
-import { CURVE_TOLERANCE, curveFromShares, curveGap, fitShares, LOOSEST_CURVE, lean, middlePrice, movedShareAtOrAbove, peak, tilt, priceCurve, rangeEdges, rangesFromBoundaries, reshape, shareAtOrAbove, smoothShareAtOrAbove } from '@/domain/ranges'
+import { brush, remap, sharesOfView, viewCurve, viewOfShares, viewRatio, CURVE_TOLERANCE, curveFromShares, curveGap, fitShares, LOOSEST_CURVE, lean, middlePrice, movedShareAtOrAbove, peak, tilt, priceCurve, rangeEdges, rangesFromBoundaries, reshape, shareAtOrAbove, smoothShareAtOrAbove } from '@/domain/ranges'
 import { depth, parseChain, parseExpiries } from '@/lib/derive-wire'
 
 const flat = (strikes: number[], iv: number): OptionQuote[] => strikes.map(strike => ({ strike, type: 'C', bidIv: iv - .01, askIv: iv + .01, markIv: iv }))
@@ -417,5 +417,31 @@ describe('cached', () => {
       vi.advanceTimersByTime(20_000)
       await expect(read()).rejects.toThrow('down')
     } finally { vi.useRealTimers() }
+  })
+})
+
+describe('a view held as multiples of the market', () => {
+  const ranges = rangesFromBoundaries([80, 90, 100, 110, 120]), market = [.05, .15, .3, .3, .15, .05], untouched = market.map(() => 1)
+  const curve = curveFromShares(ranges, market)!
+  it('brushes a second peak in, keeps the whole at one, and lands the line where the brush is', () => {
+    const height = (price: number) => (curve.cdf(price + .5) - curve.cdf(price - .5))
+    let view = untouched
+    for (let touch = 0; touch < 30; touch++) view = brush(ranges, market, height, view, 85, 3 * height(85), 4, .35)
+    const mine = sharesOfView(market, view)
+    expect(mine.reduce((sum, share) => sum + share, 0)).toBeCloseTo(1, 9)
+    // Giving one place more takes a little from all of it, so the line settles just under the brush.
+    expect(viewRatio(ranges, view)(85)).toBeGreaterThan(2.7)
+    expect(viewRatio(ranges, view)(85)).toBeLessThanOrEqual(3)
+    // Two peaks: the brushed range stands above its neighbour, and the far side has sunk below the market.
+    expect(view[1]).toBeGreaterThan(view[2])
+    expect(mine[4]).toBeLessThan(market[4])
+  })
+  it('is the market when untouched, whatever the market does, and moves whole', () => {
+    expect(sharesOfView([.1, .2, .3, .2, .1, .1], untouched)).toEqual([.1, .2, .3, .2, .1, .1])
+    viewOfShares(market, market).forEach(ratio => expect(ratio).toBeCloseTo(1, 9))
+    const higher = sharesOfView(market, remap(ranges, market, untouched, curve, 1.1, 1))
+    expect(higher.reduce((sum, share) => sum + share, 0)).toBeCloseTo(1, 9)
+    expect(viewCurve(ranges, higher, curve).quantile(.5)).toBeGreaterThan(viewCurve(ranges, market, curve).quantile(.5))
+    remap(ranges, market, untouched, curve, 1, 1).forEach(ratio => expect(ratio).toBeCloseTo(1, 6))
   })
 })

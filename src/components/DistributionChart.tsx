@@ -1,13 +1,14 @@
 'use client'
 
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
-import type { Coefficients } from '@/domain/distribution'
 import { change, costNow, holding, prepare, restLimit, SLIPPAGE, targetAtStrikes, volAtPrice, type BookOption, type HeldLeg, type Prepared, type Refusal, type Specs } from '@/domain/orders'
-import { densityLine, formatPrice, lean, middleSlope, movedShareAtOrAbove, peak as sharpened, plotOf, rangeEdges, tilt, priceCurve, reshape, type RangeBin, chanceEitherSide, formatChance, middlePrice } from '@/domain/ranges'
+import { brush, sharesOfView, densityLine, formatPrice, plotOf, rangeEdges, remap, smoothShareAtOrAbove, viewCurve, viewRatio, type RangeBin, chanceEitherSide, formatChance, middlePrice } from '@/domain/ranges'
 
 import { Trade } from './Trade'
 
 const LEFT = 8, RIGHT = 8, TOP = 24, BOTTOM = 51
+// The brush: how wide it is, as a part of the chart's price span, and how far each touch pulls the line toward the hand.
+const BRUSH = .05, PULL = .3
 
 /** Metalog's PositionChart over prices: the market's share per range, a curve fitted through it, and the user's own curve. */
 type Props = {
@@ -27,8 +28,9 @@ type Props = {
   /** Shares per range for the narrowest and the widest shape the book's bids and asks allow. */
   band?: readonly [number[], number[]]
   /** The user's own shape, as metalog coefficients of log price. */
-  mine?: Coefficients | null
-  onMine?: (mine: Coefficients | null) => void
+  /** The person's own view: for each range, how many times the market's chance they give it. */
+  mine?: number[] | null
+  onMine?: (mine: number[] | null) => void
   /** The live book and the asset's trading rules, for preparing orders. */
   book?: readonly BookOption[]
   specs?: Specs
@@ -36,7 +38,7 @@ type Props = {
   reprice?: (bids: Record<string, number>) => number[] | null
   /** What the person already holds on this asset and date, and the curve read back from it. Drawing away from that curve changes the position. */
   held?: HeldLeg[] | null
-  base?: Coefficients | null
+  base?: number[] | null
   onTraded?: () => void
   /** The expiry's forward price and the years left to it. */
   forward?: number
@@ -53,21 +55,22 @@ export function DistributionChart(props: Props) {
 }
 
 function Chart({ note, hidden, depth, ranges, shares, now, band, mine, onMine, book, specs, reprice, forward, years, held: holdings, base, onTraded, onShaping, children }: Props & { onShaping: (on: boolean) => void }) {
-  const drag = useRef<{ x: number; y: number; width: number; moved: boolean; armed: boolean; timer?: ReturnType<typeof setTimeout>; from: Coefficients; median: number; grab: 'body' | 'left' | 'right'; at: number } | null>(null)
+  const drag = useRef<{ x: number; y: number; moved: boolean; armed: boolean; timer?: ReturnType<typeof setTimeout> } | null>(null)
+  // The height scale as it stood when a stroke began: the chart must not rescale under the hand that is drawing on it.
+  const [heldPeak, setHeldPeak] = useState<number | null>(null)
   // A finger must rest on the chart for a moment before it shapes the curve, so a swipe still scrolls the page.
   const HOLD_MS = 180
   const [held, setHeld] = useState(false)
   // True while a drag or pinch is reshaping the curve: the trade below waits for the hand to let go.
   const [shaping, setShaping] = useState(false)
-  const release = () => { clearTimeout(drag.current?.timer); drag.current = null; setHeld(false); if (shaping) { setShaping(false); onShaping(false) } }
+  const release = () => { clearTimeout(drag.current?.timer); drag.current = null; setHeld(false); setHeldPeak(null); if (shaping) { setShaping(false); onShaping(false) } }
   // Two fingers pinch the curve narrower or spread it wider, by how far apart they are against where they started.
   const fingers = useRef(new Map<number, { x: number; y: number }>())
-  const pinch = useRef<{ apart: number; from: Coefficients; upright: boolean } | null>(null)
-  const upright = () => { const [a, b] = [...fingers.current.values()]; return !!a && !!b && Math.abs(a.y - b.y) > Math.abs(a.x - b.x) }
+  const pinch = useRef<{ apart: number; from: number[] } | null>(null)
   const apart = () => { const [a, b] = [...fingers.current.values()]; return a && b ? Math.max(24, Math.hypot(a.x - b.x, a.y - b.y)) : 0 }
   const lift = (event: { pointerId: number }) => { fingers.current.delete(event.pointerId); pinch.current = null; release() }
   // What the wheel listener below reshapes: it is attached once, so it reads the latest shape from here.
-  const reshaping = useRef<{ shape: Coefficients | null; move?: (from: Coefficients, times: number, spread: number) => void }>({ shape: null })
+  const reshaping = useRef<{ shape: number[] | null; move?: (from: number[], times: number, spread: number) => void }>({ shape: null })
   useEffect(() => {
     const chart = element.current
     // Once the hold has registered, the page must not scroll under the finger. React's own touch listeners cannot stop it.
@@ -97,21 +100,18 @@ function Chart({ note, hidden, depth, ranges, shares, now, band, mine, onMine, b
   const strikes = rangeEdges(ranges).join()
   const [frame, setFrame] = useState<{ strikes: string; low: number; high: number }>()
   const fixed = frame?.strikes === strikes ? frame : undefined
-  const { edges, fit, curve, low, high, bars, line, marketPeak } = useMemo(() => plotOf(ranges, shares, fixed), [ranges, shares, fixed])
+  const { edges, curve, low, high, bars, line, marketPeak } = useMemo(() => plotOf(ranges, shares, fixed), [ranges, shares, fixed])
   if (curve && !fixed) setFrame({ strikes, low, high })
   const market = curve
   // The price under a mouse pointer, to read the chance of ending either side of it.
   const [probe, setProbe] = useState<number | null>(null)
   const own = useMemo(() => {
-    if (!mine) return null
-    const curve = priceCurve(mine)
-    const line = densityLine(curve, low, high)
-    // Without a market curve there is nothing to compare against, so the user's numbers are withheld, not guessed.
-    if (!market) return { line }
-    const above = (price: number | null, open: number) => price === null ? open : movedShareAtOrAbove(ranges, shares, market, curve, price)
-    // The range where the user and the market differ most, to read the disagreement back.
-    const gaps = ranges.map((range, index) => ({ range, market: shares[index], mine: above(range.lower, 1) - above(range.upper, 0) }))
-    return { line, above, shares: gaps.map(gap => gap.mine) }
+    if (!mine || !market) return null
+    // The line is the market's own curve, raised or lowered at each price by how the view differs from the market there.
+    const ratio = viewRatio(ranges, mine), given = sharesOfView(shares, mine)
+    const line = densityLine(market, low, high).map(bucket => ({ ...bucket, density: bucket.density * ratio((bucket.lower + bucket.upper) / 2) }))
+    const above = (price: number | null, open: number) => price === null ? open : smoothShareAtOrAbove(ranges, given, market.cdf, price)
+    return { line, above, shares: given }
   }, [mine, market, ranges, shares, low, high])
   // The band's reach on each bar that has both edges: the lowest and highest density the two shapes and the estimate give it.
   const bands = band ? bars.flatMap(bar => {
@@ -149,7 +149,7 @@ function Chart({ note, hidden, depth, ranges, shares, now, band, mine, onMine, b
   if ((trade?.key ?? '') !== key && !(shaping && trade)) {
     if (!key || !mine || !market || !own?.shares || !book || !specs || !now) setTrade(null)
     else {
-      const user = priceCurve(mine)
+      const user = viewCurve(ranges, own.shares, market)
       // A Take is sized a little under the amount, so the book can move against it before the press and still fit.
       const knots = targetAtStrikes(ranges, shares, own.shares)
       const prepared = changing ? change({ knots, book, specs, spot: now, amount: Number(amount), held: holdings! })
@@ -163,22 +163,13 @@ function Chart({ note, hidden, depth, ranges, shares, now, band, mine, onMine, b
   }
   const live = trade && 'legs' in trade.prepared && mode === 'take' && book && specs && now ? costNow(trade.prepared.legs, book, specs, now) : undefined
   // The user's shape starts as the market's: the first drag or arrow key makes it theirs, with nothing to switch on.
-  const shape = onMine ? mine ?? fit : null
-  // Every gesture reshapes through here. The shape may be a third as wide as the market's or four times as wide, no
-  // further: it stops there like a wall, so it never outgrows the chart or flattens out of sight.
-  const NARROWEST = 1 / 3, WIDEST = 4
-  const move = (from: Coefficients, times: number, spread: number) => {
-    const now = fit && fit[1] > 0 ? from[1] / fit[1] : null
-    onMine?.(reshape(from, times, now ? Math.min(WIDEST / now, Math.max(NARROWEST / now, spread)) : spread))
-  }
-  // The middle may stand a fifth as tall as the market's or five times as tall.
-  const sharpen = (from: Coefficients, times: number) => {
-    const tall = fit ? middleSlope(fit) / middleSlope(from) : null
-    return sharpened(from, tall ? Math.min(5 / tall, Math.max(.2 / tall, times)) : times)
-  }
+  const count = shares.length, untouched = useMemo(() => Array<number>(count).fill(1), [count])
+  const shape = onMine && market ? mine ?? untouched : null
+  // Keys, a pinch and a trackpad squeeze move or stretch the whole view.
+  const move = (from: number[], times: number, spread: number) => { if (market) onMine?.(remap(ranges, shares, from, market, times, spread)) }
   useEffect(() => { reshaping.current = { shape, move } })
   // The frame grows to hold the user's curve whole, so its peak is never cut off at the top.
-  const peak = Math.max(marketPeak, ...bands.map(item => item.highest), ...(own ? own.line.map(bucket => bucket.density) : []))
+  const peak = heldPeak ?? Math.max(marketPeak, ...bands.map(item => item.highest), ...(own ? own.line.map(bucket => bucket.density) : []))
   const span = high - low
   const plotLeft = LEFT, plotWidth = width - LEFT - RIGHT, plotHeight = HEIGHT - TOP - BOTTOM
   const axis = HEIGHT - BOTTOM
@@ -222,17 +213,12 @@ function Chart({ note, hidden, depth, ranges, shares, now, band, mine, onMine, b
         onPointerDown={event => {
           if (event.pointerType === 'touch') {
             fingers.current.set(event.pointerId, { x: event.clientX, y: event.clientY })
-            if (fingers.current.size === 2 && shape) { release(); pinch.current = { apart: apart(), from: shape, upright: upright() }; setShaping(true); onShaping(true); return }
+            if (fingers.current.size === 2 && shape) { release(); pinch.current = { apart: apart(), from: shape }; setShaping(true); onShaping(true); return }
           }
           if (!shape || event.button !== 0) return
           const touch = event.pointerType === 'touch'
-          // Where the curve is grabbed decides what moves: its middle moves the whole shape, an outer fifth pulls that tail alone.
-          const bounds = event.currentTarget.getBoundingClientRect()
-          const at = clamp(low + ((event.clientX - bounds.left) / bounds.width * width - plotLeft) / plotWidth * span)
-          const below = priceCurve(shape).cdf(at)
-          const grab = below < .2 ? 'left' as const : below > .8 ? 'right' as const : 'body' as const
-          const start = { x: event.clientX, y: event.clientY, grab, at, width: event.currentTarget.getBoundingClientRect().width, moved: false, armed: !touch,
-            timer: touch ? setTimeout(() => { start.armed = true; setHeld(true); navigator.vibrate?.(8) }, HOLD_MS) : undefined, from: shape, median: priceCurve(shape).quantile(.5) }
+          const start = { x: event.clientX, y: event.clientY, moved: false, armed: !touch,
+            timer: touch ? setTimeout(() => { start.armed = true; setHeld(true); navigator.vibrate?.(8) }, HOLD_MS) : undefined }
           drag.current = start
           event.currentTarget.setPointerCapture(event.pointerId)
         }}
@@ -244,10 +230,7 @@ function Chart({ note, hidden, depth, ranges, shares, now, band, mine, onMine, b
           }
           if (fingers.current.has(event.pointerId)) fingers.current.set(event.pointerId, { x: event.clientX, y: event.clientY })
           if (pinch.current) {
-            // Fingers side by side squeeze the width; one above the other stretch the middle taller or press it flat.
-            const by = apart() / pinch.current.apart
-            if (!pinch.current.upright) move(pinch.current.from, 1, by)
-            else onMine?.(sharpen(pinch.current.from, by))
+            move(pinch.current.from, 1, apart() / pinch.current.apart)
             return
           }
           const start = drag.current
@@ -259,30 +242,14 @@ function Chart({ note, hidden, depth, ranges, shares, now, band, mine, onMine, b
           if (!start.moved) {
             if (Math.hypot(event.clientX - start.x, event.clientY - start.y) < 6) return
             start.moved = true; start.x = event.clientX; start.y = event.clientY
-            setShaping(true); onShaping(true)
-            return
+            setShaping(true); onShaping(true); setHeldPeak(peak)
           }
-          // Sideways moves the curve by the same distance on the price axis. Its peak follows the pointer: up makes it
-          // taller and narrower, down flatter and wider.
-          const moved = (event.clientX - start.x) / start.width * width / plotWidth * span
-          const grab = start.grab
-          if (grab !== 'body') {
-            // A tail follows the pointer both ways: sideways it reaches further or pulls in, and lifted it draws the
-            // centre toward itself with the far side held still, pressed down it sends the centre back. Small
-            // vertical wobble is ignored.
-            const lift = event.clientY - start.y, rise = Math.sign(lift) * Math.max(0, Math.abs(lift) - 12)
-            // The centre travels as far on the price axis as the pointer rises on screen. A shape that would not be
-            // valid is not drawn: the curve waits where it was until the pointer comes back into reach.
-            const toward = (grab === 'left' ? rise : -rise) / start.width * width / plotWidth * span / start.median
-            const pulled = lean(start.from, grab, Math.max(.2, 1 + moved / start.at))
-            const next = pulled && tilt(pulled, grab, Math.max(.5, 1 + toward))
-            // Pressing a tail down narrows the curve, and it stops at the same narrowest width as every other gesture.
-            if (next && !(fit && next[1] < NARROWEST * fit[1] && next[1] < start.from[1])) onMine?.(next)
-            return
-          }
-          // With Shift held, up and down sharpen or flatten the middle instead of narrowing or widening the whole shape.
-          if (event.shiftKey) { onMine?.(sharpen(start.from, Math.exp((start.y - event.clientY) / 140))); return }
-          move(start.from, Math.max(.05, 1 + moved / start.median), Math.exp(Math.max(-2, Math.min(2, (event.clientY - start.y) / 140))))
+          // The line is painted toward the pointer: where the hand is, it rises or sinks to meet it, and its neighbours follow.
+          const bounds = event.currentTarget.getBoundingClientRect()
+          const at = clamp(low + ((event.clientX - bounds.left) / bounds.width * width - plotLeft) / plotWidth * span)
+          const asked = Math.max(0, Math.min(peak, (axis - (event.clientY - bounds.top) / bounds.height * HEIGHT) / plotHeight * peak))
+          const height = (price: number) => line?.find(bucket => bucket.upper >= price)?.density ?? 0
+          onMine?.(brush(ranges, shares, height, shape!, at, asked, span * BRUSH, PULL))
         }}
         onPointerUp={lift} onPointerCancel={lift} onLostPointerCapture={lift}
         onKeyDown={event => {
@@ -294,7 +261,7 @@ function Chart({ note, hidden, depth, ranges, shares, now, band, mine, onMine, b
             return event.shiftKey || ['ArrowUp', 'ArrowDown'].includes(event.key) ? move(shape, 1, wider ? 1.05 : 1 / 1.05) : move(shape, up ? 1.015 : 1 / 1.015, 1)
           }
         }}>
-        <desc id={descriptionId}>Bars show the chance of each price range divided by its width; the line is a smooth curve through them. The dashed bars at either end are the tails beyond the listed strikes.{shape ? ' Drag to draw your own shape: sideways to move it, up to make it taller and narrower, down to make it flatter and wider. Drag one of its tails sideways to pull that tail alone, or lift it to draw the centre toward that side. Pinch with one finger above the other, or hold Shift and drag up or down, to sharpen or flatten the middle. Pinch to narrow it or spread to widen it. The left and right arrows move it; up and down do the same as dragging.' : ''}</desc>
+        <desc id={descriptionId}>Bars show the chance of each price range divided by its width; the line is a smooth curve through them. The dashed bars at either end are the tails beyond the listed strikes.{shape ? ' Draw on the chart to shape your own line: it rises or sinks to meet the pointer. Arrow keys move the whole shape or change its spread.' : ''}</desc>
         <defs><pattern id={dots} width="7" height="7" patternUnits="userSpaceOnUse">
           <circle cx="2" cy="2" r="1.7" className="dot-a" /><circle cx="5.5" cy="5" r="1.5" className="dot-b" /><circle cx="5" cy="1.5" r=".9" className="dot-c" />
         </pattern></defs>

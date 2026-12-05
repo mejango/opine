@@ -128,3 +128,25 @@ The person's own wallet and their own Derive account do everything; no server of
 - **Script policy:** `src/proxy.ts` sends a nonce-based policy on every page; the page may connect only to itself and Derive.
 - **Testing:** `scripts/testnet-walk.ts` walks all of it on Derive's testnet with a throwaway key and refuses to run on mainnet.
 
+
+## A free view, and shaping the profit chart (2026-12-05, branch `free-curve`)
+
+**Why:** a tester asked to shape the profit chart and have the curve follow. jango: the curve may be less than smooth,
+two peaks included.
+
+**Approaches:** (A) hold the view as one number per strike range; (B) keep the smooth curve and add local bumps;
+(C) mix two smooth curves. jango picked A: it is the only one where the chart and the profit line are exact views of
+the same thing. B lands the profit line only near the hand, C gives two peaks and nothing else.
+
+**How it works**
+- The view is, for each range, how many times the market's chance the person gives it (`mine: number[]`, all ones when
+  untouched). The orders already consumed exactly this ratio (`targetAtStrikes`). Held as a ratio, not as shares, so the
+  book's noise never reads as a disagreement and the line does not move when the market ticks.
+- The line drawn is the market's fitted curve times the view, eased between range middles (`viewRatio`).
+- One finger or the mouse paints: under the brush the line moves toward the pointer's height, neighbours follow
+  (`brush`). Arrow keys and pinches move or stretch the whole view (`remap`).
+- A held position opens as its exact view (`sharesFromHeld` then `viewOfShares`), no refit.
+- The first gestures are recorded in `CURVE_GESTURES_V1.md` and kept at the tag `curve-gestures-v1`.
+
+**Next, not built:** dragging the profit line. At a strike, the drag raises or lowers the view in the two ranges beside
+it, and the profit line is redrawn from the view.

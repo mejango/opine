@@ -3,10 +3,9 @@
 import { useSearchParams } from 'next/navigation'
 import { Pick } from './Pick'
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
-import type { Coefficients } from '@/domain/distribution'
 import { impliedDistribution, sharesWithBids } from '@/domain/implied'
 import { sharesFromHeld, type HeldLeg, type Specs } from '@/domain/orders'
-import { fitShares, formatPrice, rangeEdges } from '@/domain/ranges'
+import { formatPrice, rangeEdges, viewOfShares } from '@/domain/ranges'
 import type { Position } from '@/lib/account'
 import { client, current, restore, watch } from '@/lib/session'
 import { TRADING, depth, fullDay, parseChain, until, type Expiry, type Tickers } from '@/lib/derive-wire'
@@ -33,7 +32,7 @@ export function Market({ assets, asset, expiries, expiry, tickers: first, specs,
   // Hide changes only the address, so nothing is read again: the chart folds away and the dates stay. A date's card brings it back.
   const hidden = useSearchParams().get('expiry') === 'all'
   // The user's own shape. The order engine will read it from here.
-  const [mine, setMine] = useState<Coefficients | null>(null)
+  const [mine, setMine] = useState<number[] | null>(null)
 
   // The first read chooses which strikes the chart spans; live reads keep them, so the axis does not jump.
   const edges = useMemo(() => {
@@ -85,11 +84,11 @@ export function Market({ assets, asset, expiries, expiry, tickers: first, specs,
   // when the position itself changes, not on every tick of the market.
   const heldKey = held?.map(leg => `${leg.option.name}:${leg.amount}`).join() ?? ''
   const [basedOn, setBasedOn] = useState('')
-  const [base, setBase] = useState<Coefficients | null>(null)
+  const [base, setBase] = useState<number[] | null>(null)
   if (basedOn !== heldKey && read?.implied) {
     setBasedOn(heldKey)
     const view = held && sharesFromHeld(read.implied.ranges, read.implied.shares, held)
-    const next = view ? fitShares(read.implied.ranges, view, Infinity) : null
+    const next = view ? viewOfShares(read.implied.shares, view) : null
     setBase(next)
     setMine(next)
   }
