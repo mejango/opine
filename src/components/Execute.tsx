@@ -101,7 +101,7 @@ export function Execute({ label, note, asset, mode, legs, needs, ceiling, tick, 
 
   if (step.kind === 'wallets') return <Wallets list={step.list} onPick={send} />
   if (step.kind === 'deposit') return <>
-    <span className="trade-live" role="status">You have <b>{dollars(step.have)}</b> on Derive for {asset} trades. This needs <b>{dollars(needs)}</b>.</span>
+    <span className="trade-live" role="status">You have <b>{dollars(step.have)}</b> on Derive for {asset} trades. This needs <b>{dollars(needs)}</b>, added as USDC on {CHAIN_LABEL}.</span>
     <label className="trade-amount trade-add">Add $<input aria-label="Dollars to add" type="number" inputMode="decimal" min={short} step="1" value={adding || String(short)} style={{ width: `${Math.max(2, (adding || String(short)).length) + .4}ch` }} onChange={event => setAdding(event.target.value)} /></label>
     <button type="button" onClick={add}>Add funds</button>
     <details className="trade-deposit">
@@ -112,6 +112,6 @@ export function Execute({ label, note, asset, mode, legs, needs, ceiling, tick, 
   </>
   return <>
     <button type="button" disabled={step.kind === 'busy'} onClick={() => send()}>{step.kind === 'busy' ? step.text : label}</button>
-    {step.kind === 'done' || step.kind === 'error' ? <span className="trade-live" role="status">{step.text}{step.kind === 'done' && step.held && <> <Link href="/positions">See your positions</Link></>}</span> : note}
+    {step.kind === 'done' || step.kind === 'error' ? <span className="trade-live" role="status">{step.text}{step.kind === 'done' && step.held && <> <Link href="/positions">See your positions</Link></>}</span> : <>{note}<span className="hint trade-needs">Needs USDC on {CHAIN_LABEL}. Derive blocks some countries, including the US.</span></>}
   </>
 }

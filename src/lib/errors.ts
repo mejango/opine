@@ -7,6 +7,8 @@ export const TOO_MANY_KEYS = 10006
 const PLAIN: Record<number, string> = {
   [TOO_MANY_KEYS]: 'This wallet already has as many trading keys as Derive allows, so Opine cannot add its own.',
   11008: 'The market moved onto your price.',
+  403: 'Derive does not allow trading from your country. Nothing was sent.',
+  16002: 'Derive has blocked this wallet. Nothing was sent.',
 }
 /** A refusal as one plain line: ours for the ones people meet, otherwise Derive's own words without its codes. */
 export const errorText = (error: unknown) => PLAIN[errorCode(error) ?? -1]

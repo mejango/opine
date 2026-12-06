@@ -138,6 +138,7 @@ footer { display: flex; gap: 24px; border-top: 1px solid var(--line); padding-bl
 .trade { margin-block: 6px 16px; }
 .trade-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; font-size: 15px; }
 .trade-row .hint { margin: 0; }
+.trade-row .trade-needs { flex-basis: 100%; }
 /* The stake and how to trade share a line; what that means sits under them. */
 .trade-setup .hint { flex-basis: 100%; }
 /* It reads as a sentence, "Take $100 now": the first word is a menu and the amount is a field, a word space apart. */
