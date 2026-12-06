@@ -108,12 +108,12 @@ export function Market({ assets, asset, expiries, expiry, tickers: first, specs,
       </>}{expiry && !hidden ? '?' : ' be?'}
       {expiry && !hidden && <button type="button" className="hide-chart" onClick={() => window.history.pushState(null, '', `/?asset=${asset}&expiry=all`)}>Hide</button>}
     </h1>
-    <TimeBar query={`asset=${asset}`} />
+    {!(read?.implied && expiry) && <TimeBar query={`asset=${asset}`} />}
     {problem && <p className="error" role="alert">{problem}</p>}
     {read?.implied && expiry && <section className="market">
       {/* A shape resting mostly on Derive's model, not on orders, is said up front; the rest waits in the details. */}
       {!hidden && read.implied.quoted * 2 < read.implied.strikes && <p className="facts"><strong>Thin book: {read.implied.quoted} of {read.implied.strikes} strikes have both a bid and an ask.</strong></p>}
-      <DistributionChart hidden={hidden} note={`Settles on ${fullDay.format(expiry.at * 1000)}, ${clock.format(expiry.at * 1000).slice(0, 5)} UTC.`} depth={first && `${depth(first).open} open interest, ${depth(first).traded} traded today`} past={old ? old === 'absent' ? 'No odds were saved that far back.' : 'These are past odds. Go back to live to draw.' : undefined}
+      <DistributionChart lead={<TimeBar query={`asset=${asset}`} />} hidden={hidden} note={`Settles on ${fullDay.format(expiry.at * 1000)}, ${clock.format(expiry.at * 1000).slice(0, 5)} UTC.`} depth={first && `${depth(first).open} open interest, ${depth(first).traded} traded today`} past={old ? old === 'absent' ? 'No odds were saved that far back.' : 'These are past odds. Go back to live to draw.' : undefined}
         ranges={then?.ranges ?? read.implied.ranges} shares={then?.shares ?? read.implied.shares} now={then ? then.now : read.chain.spot || undefined} band={old ? undefined : read.band} mine={old ? null : mine} onMine={next => setMine(next ?? base)} held={old ? null : held} base={base} onTraded={() => setTimeout(reload, 3_000)} book={read.chain.quotes} specs={specs} reprice={read.reprice} forward={read.chain.forward} years={read.chain.years}>
       {children}
       <details className="method">

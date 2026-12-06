@@ -353,3 +353,9 @@ body:has(.cover) main { padding-top: 0; }
 .time-bar button[aria-pressed="true"] { color: var(--accent); font-weight: 650; text-decoration: none; cursor: default; }
 .time-bar button[aria-pressed="true"]::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: var(--accent); vertical-align: 1px; }
 .cover-card[data-absent] { opacity: .35; }
+/* On the chart the slider sits in its top left corner, level with the notes in the top right. */
+.chart-lead .time-bar { margin: 0 0 10px; }
+@media (min-width: 700px) {
+  .chart-layout:not([data-hidden]) .chart-lead { position: relative; z-index: 1; height: 0; }
+  .chart-layout:not([data-hidden]) .chart-lead .time-bar { margin: 0; }
+}
