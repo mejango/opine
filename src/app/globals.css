@@ -343,3 +343,13 @@ body:has(.cover) main { padding-top: 0; }
 .wallets { display: inline-flex; flex-wrap: wrap; gap: 8px; }
 .wallets .quiet { display: inline-flex; align-items: center; gap: 8px; }
 .trade-add { display: inline-flex; align-items: baseline; gap: 4px; }
+
+.cover-date small { margin-left: 12px; font: 400 14px/1 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; letter-spacing: 0; white-space: nowrap; color: var(--muted); }
+
+/* Back through the saved hours: a slim slider, the hour on show, and the way back to live. */
+.time-bar { display: flex; align-items: center; gap: 12px; margin: -6px 0 18px; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.time-bar input { flex: 0 1 220px; min-width: 0; height: 20px; margin: 0; accent-color: var(--accent); cursor: ew-resize; }
+.time-bar button { padding: 0; border: 0; background: none; cursor: pointer; font: inherit; color: var(--muted); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.time-bar button[aria-pressed="true"] { color: var(--accent); font-weight: 650; text-decoration: none; cursor: default; }
+.time-bar button[aria-pressed="true"]::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: var(--accent); vertical-align: 1px; }
+.cover-card[data-absent] { opacity: .35; }

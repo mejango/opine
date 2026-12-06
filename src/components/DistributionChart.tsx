@@ -19,6 +19,8 @@ type Props = {
   hidden?: boolean
   /** How much money stands behind these odds, as one line under the note. */
   depth?: string
+  /** Set while the chart shows saved odds from the past: said in place of the drawing hint, and nothing can be drawn. */
+  past?: string
   ranges: RangeBin[]
   /** Probability per range. */
   shares: number[]
@@ -52,7 +54,7 @@ export function DistributionChart(props: Props) {
   return <Chart {...props} {...held} onShaping={on => setHeld(on ? { ranges: props.ranges, shares: props.shares, now: props.now, band: props.band } : null)} />
 }
 
-function Chart({ note, hidden, depth, ranges, shares, now, band, mine, onMine, book, specs, reprice, forward, years, held: holdings, base, onTraded, onShaping, children }: Props & { onShaping: (on: boolean) => void }) {
+function Chart({ note, hidden, depth, past, ranges, shares, now, band, mine, onMine, book, specs, reprice, forward, years, held: holdings, base, onTraded, onShaping, children }: Props & { onShaping: (on: boolean) => void }) {
   const drag = useRef<{ x: number; y: number; width: number; moved: boolean; armed: boolean; timer?: ReturnType<typeof setTimeout>; from: Coefficients; median: number; grab: 'body' | 'left' | 'right'; at: number; /** The anchor the press landed on, if any. */ on?: 'body' | 'left' | 'right' } | null>(null)
   // A finger must rest on the chart for a moment before it shapes the curve, so a swipe still scrolls the page.
   const HOLD_MS = 180
@@ -107,7 +109,8 @@ function Chart({ note, hidden, depth, ranges, shares, now, band, mine, onMine, b
   // The price axis is fixed by the first curve drawn over these strikes: live ticks reshape the curve inside it.
   const strikes = rangeEdges(ranges).join()
   const [frame, setFrame] = useState<{ strikes: string; low: number; high: number }>()
-  const fixed = frame?.strikes === strikes ? frame : undefined
+  // Past odds keep the live axis, so pulling back in time moves the curve and not the scale.
+  const fixed = frame && (past || frame.strikes === strikes) ? frame : undefined
   const { edges, fit, curve, low, high, bars, line, marketPeak } = useMemo(() => plotOf(ranges, shares, fixed), [ranges, shares, fixed])
   if (curve && !fixed) setFrame({ strikes, low, high })
   const market = curve
@@ -174,7 +177,7 @@ function Chart({ note, hidden, depth, ranges, shares, now, band, mine, onMine, b
   }
   const live = trade && 'legs' in trade.prepared && mode === 'take' && book && specs && now ? costNow(trade.prepared.legs, book, specs, now) : undefined
   // The user's shape starts as the market's: the first drag or arrow key makes it theirs, with nothing to switch on.
-  const shape = onMine ? mine ?? fit : null
+  const shape = onMine && !past ? mine ?? fit : null
   // Every gesture reshapes through here. The shape may be a third as wide as the market's or four times as wide, no
   // further: it stops there like a wall, so it never outgrows the chart or flattens out of sight.
   const NARROWEST = 1 / 3, WIDEST = 4
@@ -405,7 +408,7 @@ function Chart({ note, hidden, depth, ranges, shares, now, band, mine, onMine, b
           const anchor = at < width * .15 ? 'start' : at > width * .85 ? 'end' : 'middle'
           return <g className="chart-now" pointerEvents="none">
             <line x1={at} x2={at} y1={axis} y2={TOP} />
-            <text x={at} y={TOP - 8} textAnchor={anchor}>Now {formatPrice(now)}</text>
+            <text x={at} y={TOP - 8} textAnchor={anchor}>{past ? 'Then' : 'Now'} {formatPrice(now)}</text>
           </g>
         })()}
         {line && <path className="chart-crowd-curve" pointerEvents="none" d={steps(line)} />}
@@ -454,7 +457,7 @@ function Chart({ note, hidden, depth, ranges, shares, now, band, mine, onMine, b
     {/* The column stays when a live read leaves the market without a curve: a vanished panel explains nothing. */}
     {onMine && <div className="chart-side">
       <h2>{changing ? 'Change your position' : 'What do you think?'}</h2>
-      <p className="hint">{shape ? <><span className="touch-only">Hold and draw</span><span className="mouse-only">Draw</span> your curve on the chart</> : 'These prices are too uneven to draw a shape on.'}
+      <p className="hint">{past ?? (shape ? <><span className="touch-only">Hold and draw</span><span className="mouse-only">Draw</span> your curve on the chart</> : 'These prices are too uneven to draw a shape on.')}
         {own && onMine && <button type="button" className="distribution-reset" onClick={() => onMine(null)}>Reset</button>}</p>
       {/* The trade form waits for a drawn shape, or a position already held. */}
       {shape && open && <Trade probe={probe} onProbe={setProbe} chance={chance} changing={changing} snapshot={changing ? Object.fromEntries(holdings!.map(leg => [leg.option.name, leg.amount])) : undefined} onTraded={onTraded} prepared={shown} live={live} onRequote={() => setAsked(asked + 1)} amount={amount} onAmount={setAmount} mode={mode} onMode={setMode}

@@ -1,4 +1,5 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { drawable, snapAt, snapOf, thin } from '@/domain/history'
 import { describe, expect, it, vi } from 'vitest'
 import { cached } from '@/lib/derive'
 import { worstAtExpiry, change, costNow, partOf, decompose, holding, prepare, sharesFromHeld, SLIPPAGE, targetAtStrikes, volAtPrice, type BookOption, type HeldLeg, type Knot } from '@/domain/orders'
@@ -139,6 +140,17 @@ describe('a live Derive chain (ETH, 25 Dec 2026, read 2026-12-04)', () => {
     expect(chanceWithin([{ from: 1600, to: null }], result.ranges, result.shares, market).market).toBe(pct(above(1600)))
     expect(chanceWithin([{ from: null, to: 1000 }, { from: 1300, to: 1600 }], result.ranges, result.shares, market).market).toBe(pct(1 - above(1000) + above(1300) - above(1600)))
     expect(chanceWithin([{ from: 1300, to: null }], result.ranges, result.shares, market, (price, open) => price === null ? open : .25)).toMatchObject({ mine: '25%' })
+  })
+
+  it('saves a reading, finds the one that stood at a moment, and thins a long run keeping the newest', () => {
+    const snap = snapOf(7200, 1500, result.ranges, result.shares), back = drawable(snap)
+    expect(back.ranges.map(range => [range.lower, range.upper])).toEqual(result.ranges.map(range => [range.lower, range.upper]))
+    expect(back.shares.every((share, index) => Math.abs(share - result.shares[index]) < 1e-5)).toBe(true)
+    const run = Array.from({ length: 10 }, (_, index) => ({ ...snap, t: index * 3600 }))
+    expect(snapAt(run, 3 * 3600 + 5)?.t).toBe(3 * 3600)
+    expect(snapAt(run, -1)).toBeUndefined()
+    expect(thin(run, 4).map(each => each.t / 3600)).toEqual([0, 3, 6, 9])
+    expect(thin(run, 100)).toHaveLength(10)
   })
 
   it('answers for a moved shape as one distribution, equal to the market when untouched', () => {

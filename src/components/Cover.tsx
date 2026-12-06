@@ -5,6 +5,7 @@ import { listAssets, readAsset, readTickers } from '@/lib/derive'
 import { fullDay, parseChain, serverNow, until, type Expiry } from '@/lib/derive-wire'
 import { CoverCards } from './CoverCards'
 import { Pick } from './Pick'
+import { TimeBar } from './TimeBar'
 
 const WEEK = 7 * 24 * 60 * 60
 const LEAD = ['ETH', 'BTC']
@@ -49,8 +50,10 @@ export async function Cover({ wanted }: { wanted?: string }) {
   return <>
     <h2 className="cover-date">Where will prices be in{' '}
       <Pick key={expiry.date} label="Date" value={expiry.date} options={choices.map(item => ({ value: item.date, text: until(item.at, now), note: fullDay.format(item.at * 1000), href: `/?expiry=${item.date}` }))} />?
+      <small>{fullDay.format(expiry.at * 1000)}</small>
     </h2>
-    <CoverCards cards={cards.map(({ asset, tickers }) => ({ id: asset, title: asset, href: `/?asset=${asset}&expiry=${expiry.date}`, prefix: `${asset}-`, at: expiry.at, tickers }))} />
+    <TimeBar query={`expiry=${expiry.date}`} />
+    <CoverCards cards={cards.map(({ asset, tickers }) => ({ past: `${asset}-${expiry.date}`, id: asset, title: asset, href: `/?asset=${asset}&expiry=${expiry.date}`, prefix: `${asset}-`, at: expiry.at, tickers }))} />
     {cards.length === 0 && <p className="error" role="alert">No market can be drawn that day.</p>}
     {absent.length > 0 && <p className="cover-absent">Not shown that day:{' '}
       {absent.map((asset, index) => <span key={asset}>{index ? ', ' : ''}<Link href={`/?asset=${asset}`}>{asset}</Link></span>)}
@@ -68,6 +71,7 @@ export async function AssetDates({ wanted }: { wanted: string }) {
     <h1>Where will{' '}
       <Pick key={asset} label="Asset" value={asset} options={assets.map(item => ({ value: item, text: item, href: `/?asset=${item}&expiry=all` }))} /> be?
     </h1>
+    <TimeBar query={`asset=${asset}`} />
     {expiries.length ? <Dates asset={asset} expiries={expiries} /> : <p className="error" role="alert">Derive lists no {asset} option dates right now.</p>}
   </>
 }
@@ -86,6 +90,6 @@ export async function Dates({ asset, expiries, current }: { asset: string; expir
   const now = serverNow()
   return <section className="other-dates">
     {current && <h2 className="cover-date">How about {asset} on other dates?</h2>}
-    <CoverCards shared cards={cards.map(({ expiry, tickers }) => ({ id: expiry.date, title: `In ${until(expiry.at, now)}`, note: fullDay.format(expiry.at * 1000), href: `/?asset=${asset}&expiry=${expiry.date}`, prefix: `${asset}-${expiry.date}-`, at: expiry.at, tickers, current: expiry.date === current }))} />
+    <CoverCards shared cards={cards.map(({ expiry, tickers }) => ({ past: `${asset}-${expiry.date}`, id: expiry.date, title: `In ${until(expiry.at, now)}`, note: fullDay.format(expiry.at * 1000), href: `/?asset=${asset}&expiry=${expiry.date}`, prefix: `${asset}-${expiry.date}-`, at: expiry.at, tickers, current: expiry.date === current }))} />
   </section>
 }
