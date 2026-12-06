@@ -409,11 +409,11 @@ function Chart({ note, hidden, depth, lead, past, ranges, shares, now, band, min
         {now !== undefined && (() => {
           const at = x(clamp(now))
           const anchor = at < width * .15 ? 'start' : at > width * .85 ? 'end' : 'middle'
-          // The slider sits in the top left corner of a wide chart: a price that far left is labelled under it.
-          const under = !!lead && width >= 660 && at < 620
+          // The slider sits in the top left corner of a wide chart: a price that far left is labelled just past its end.
+          const clear = past ? 556 : 330, under = !!lead && width >= 660 && at < clear + 50
           return <g className="chart-now" pointerEvents="none">
             <line x1={at} x2={at} y1={axis} y2={TOP} />
-            <text x={under ? at + 6 : at} y={under ? TOP + 34 : TOP - 8} textAnchor={under ? 'start' : anchor}>{past ? 'Then' : 'Now'} {formatPrice(now)}</text>
+            <text x={under ? clear : at} y={TOP - 8} textAnchor={under ? 'start' : anchor}>{past ? 'Then' : 'Now'} {formatPrice(now)}</text>
           </g>
         })()}
         {line && <path className="chart-crowd-curve" pointerEvents="none" d={steps(line)} />}
