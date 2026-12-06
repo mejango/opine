@@ -284,6 +284,7 @@ body:has(.cover) main { padding-top: 0; }
 /* Top right of a card: its facts, one to a line. */
 .cover-card-head i { display: block; font-style: normal; text-align: right; white-space: nowrap; line-height: 1.35; }
 .other-dates .cover-card-head b { font-size: 20px; }
+.cover-card-head small { display: block; margin-top: 4px; font: 400 12px/1.2 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; letter-spacing: 0; color: var(--muted); }
 .cover-absent { margin: 18px 0 0; font-size: 13px; color: var(--muted); }
 .cover-absent a { color: var(--ink); text-underline-offset: 2px; }
 

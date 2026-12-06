@@ -8,7 +8,7 @@ import { depth, parseChain, type Tickers } from '@/lib/derive-wire'
 import { useLiveTickers } from '@/lib/live'
 import { MiniChart } from './MiniChart'
 
-export type Card = { id: string; title: string; href: string; /** What its options' names start with. */ prefix: string; at: number; tickers: Tickers; /** The one already open on the page. */ current?: boolean }
+export type Card = { id: string; title: string; /** A quiet line under the title. */ note?: string; href: string; /** What its options' names start with. */ prefix: string; at: number; tickers: Tickers; /** The one already open on the page. */ current?: boolean }
 
 /** A grid of small charts, kept current by one socket for all of them. Each keeps the strikes of its first read, so its axis does not jump. */
 export function CoverCards({ cards, shared }: { cards: Card[]; /** The cards are one asset: draw them all on one price axis, so their shapes compare at a glance. */ shared?: boolean }) {
@@ -51,7 +51,7 @@ function LiveCard({ card, tickers, edges, frame, priced }: { card: Card; tickers
   const size = useMemo(() => depth(card.tickers), [card])
   return <Link ref={link} className="cover-card" href={card.href} aria-current={card.current ? 'page' : undefined}>
     <Opening />
-    <span className="cover-card-head"><b>{card.title}</b><span><i>{size.open} open</i><i>{size.traded} today</i></span></span>
+    <span className="cover-card-head"><b>{card.title}{card.note && <small>{card.note}</small>}</b><span><i>{size.open} open</i><i>{size.traded} today</i></span></span>
     <MiniChart id={`mini-${card.id}`} ranges={implied.ranges} shares={implied.shares} now={spot} priced={priced} frame={frame} />
   </Link>
 }
