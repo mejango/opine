@@ -168,22 +168,25 @@ function black(type: 'C' | 'P', forward: number, strike: number, years: number, 
   return type === 'C' ? call : call - forward + strike
 }
 
+/** The vol that prices an option at this price (Black 76). 0 when there is none: a price at or below what the option is already worth, or beyond any vol. */
+export function volPricing(type: 'C' | 'P', strike: number, target: number, forward: number, years: number): number {
+  if (!(target > intrinsic(type, strike, forward)) || !(forward > 0) || !(years > 0)) return 0
+  let low = 1e-4, high = 10
+  if (black(type, forward, strike, years, high) < target) return 0
+  for (let step = 0; step < 60; step++) {
+    const middle = (low + high) / 2
+    if (black(type, forward, strike, years, middle) < target) low = middle; else high = middle
+  }
+  return (low + high) / 2
+}
+
 /**
  * The vol a price on this option stands for, in Derive's own terms: the vol that prices it, shifted by whatever
  * separates Derive's mark vol from the vol that prices its mark. 0 when it cannot be found (no mark, or a price below
  * what the option is already worth).
  */
 export function volAtPrice(option: BookOption, price: number, forward: number, years: number): number {
-  const solve = (target: number) => {
-    if (!(target > intrinsic(option.type, option.strike, forward)) || !(forward > 0) || !(years > 0)) return 0
-    let low = 1e-4, high = 10
-    if (black(option.type, forward, option.strike, years, high) < target) return 0
-    for (let step = 0; step < 60; step++) {
-      const middle = (low + high) / 2
-      if (black(option.type, forward, option.strike, years, middle) < target) low = middle; else high = middle
-    }
-    return (low + high) / 2
-  }
+  const solve = (target: number) => volPricing(option.type, option.strike, target, forward, years)
   const atPrice = solve(price), atMark = solve(option.mark)
   return atPrice > 0 && atMark > 0 && option.markIv > 0 ? Math.max(0, atPrice + option.markIv - atMark) : 0
 }
