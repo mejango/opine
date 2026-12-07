@@ -164,12 +164,12 @@ Review: the rebuilt curve's strength is a guess (`CONVICTION`), its shape is not
 - [x] Play and span buttons on the time bar
 - [x] `npm run check`, browser check
 
-Review: `npm run check` green. In the browser on the 24 locally saved BTC hours: eight earlier curves drawn at 0.16 to 0.6 opacity, the trail follows the slider, Play ran 24 hours and ended live, Off removed the curves and stayed off after a reload, a drag still drew the person's own curve, phone width laid out. A slider step costs about 15 ms more with the trail on (dev build), so the fits are not cached. Not checked: a touch device. Not committed or pushed.
+Review: `npm run check` green. In the browser on the 24 locally saved BTC hours: eight earlier curves drawn at 0.16 to 0.6 opacity, the trail follows the slider, Play ran 24 hours and ended live, Off removed the curves and stayed off after a reload, a drag still drew the person's own curve, phone width laid out. A slider step costs about 15 ms more with the trail on (dev build), so the fits are not cached. Not checked: a touch device. Live on opine.money 2026-12-07.
 
 ## The hourly record must survive a deploy (2026-12-07)
 
 Found: production's first saved hour is 15:00 UTC on 7 Dec, and the last deploy was pushed at 15:06 UTC. The record is written to `.history` inside the container, which every deploy replaces.
 
 - [x] `src/lib/history.ts` writes to the Railway volume when one is attached (`RAILWAY_VOLUME_MOUNT_PATH`), and logs an error on Railway when none is
-- [ ] Attach a volume to the service in Railway (any mount path, for example `/data`), before the next push
-- [ ] Push, then confirm after a second deploy that the first saved hour is unchanged
+- [x] jango attached a volume to the service in Railway
+- [x] Pushed `2b14f48`; the 19:00 and 20:00 UTC readings were still served after the next deploy (`d7ba4ef`, the trail)
