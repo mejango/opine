@@ -7,7 +7,11 @@ import { NETWORK, parseChain } from './derive-wire'
 
 // ponytail: one file per asset and date, a line per hour, on the server's own disk. Nothing is pruned and one server
 // writes; a database when there is more than one server or the files grow past what a request should read.
-const DIR = join(process.env.HISTORY_DIR ?? '.history', NETWORK)
+// The container's own disk is replaced on every deploy, so on Railway the record goes on the attached volume, whose
+// path Railway names. HISTORY_DIR overrides; with neither (local runs) it sits beside the code.
+const VOLUME = process.env.RAILWAY_VOLUME_MOUNT_PATH
+const DIR = join(process.env.HISTORY_DIR ?? (VOLUME ? join(VOLUME, 'history') : '.history'), NETWORK)
+if (process.env.RAILWAY_ENVIRONMENT && !VOLUME && !process.env.HISTORY_DIR) console.error('History is being saved inside the container and the next deploy will erase it: attach a Railway volume to this service.')
 const HOUR = 3600
 /** The most readings sent per market: hourly for a week, coarser beyond. */
 const MOST = 168
