@@ -13,7 +13,7 @@ import { TRADING, depth, fullDay, parseChain, until, type Expiry, type Tickers }
 import { useLiveTickers } from '@/lib/live'
 import { DistributionChart } from './DistributionChart'
 import { TimeBar } from './TimeBar'
-import { usePast } from '@/lib/past'
+import { usePast, useTrail } from '@/lib/past'
 
 const clock = new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', hour: '2-digit', minute: '2-digit', second: '2-digit' })
 
@@ -63,6 +63,7 @@ export function Market({ assets, asset, expiries, expiry, tickers: first, specs,
   // Pulled back in time, the chart shows the saved odds and nothing can be drawn or traded on them.
   const old = usePast(expiry && `${asset}-${expiry.date}`)
   const then = old && old !== 'absent' ? old : null
+  const trail = useTrail(expiry && `${asset}-${expiry.date}`)
 
   // What this wallet already holds on this asset and date, when this browser is connected. It never prompts.
   const [positions, setPositions] = useState<Position[]>([])
@@ -113,7 +114,7 @@ export function Market({ assets, asset, expiries, expiry, tickers: first, specs,
     {read?.implied && expiry && <section className="market">
       {/* A shape resting mostly on Derive's model, not on orders, is said up front; the rest waits in the details. */}
       {!hidden && read.implied.quoted * 2 < read.implied.strikes && <p className="facts"><strong>Thin book: {read.implied.quoted} of {read.implied.strikes} strikes have both a bid and an ask.</strong></p>}
-      <DistributionChart lead={<TimeBar query={`asset=${asset}`} />} hidden={hidden} note={`Settles on ${fullDay.format(expiry.at * 1000)}, ${clock.format(expiry.at * 1000).slice(0, 5)} UTC.`} depth={first && `${depth(first).open} open interest, ${depth(first).traded} traded today`} past={old ? old === 'absent' ? 'No odds were saved that far back.' : 'These are past odds. Go back to live to draw.' : undefined}
+      <DistributionChart lead={<TimeBar query={`asset=${asset}`} trail />} trail={old === 'absent' ? undefined : trail} hidden={hidden} note={`Settles on ${fullDay.format(expiry.at * 1000)}, ${clock.format(expiry.at * 1000).slice(0, 5)} UTC.`} depth={first && `${depth(first).open} open interest, ${depth(first).traded} traded today`} past={old ? old === 'absent' ? 'No odds were saved that far back.' : 'These are past odds. Go back to live to draw.' : undefined}
         ranges={then?.ranges ?? read.implied.ranges} shares={then?.shares ?? read.implied.shares} now={then ? then.now : read.chain.spot || undefined} band={old ? undefined : read.band} mine={old ? null : mine} onMine={next => setMine(next ?? base)} held={old ? null : held} base={base} onTraded={() => setTimeout(reload, 3_000)} book={read.chain.quotes} specs={specs} reprice={read.reprice} forward={read.chain.forward} years={read.chain.years}>
       {children}
       <details className="method">

@@ -21,3 +21,12 @@ export function thin(snaps: readonly Snap[], most: number): Snap[] {
   const step = Math.ceil(snaps.length / most)
   return snaps.filter((_, index) => (snaps.length - 1 - index) % step === 0)
 }
+
+/**
+ * The readings leading up to a moment, oldest first: those taken in the `hours` before it, at most `most`, evenly
+ * spaced, each with its age as a part of the span (near 0 just before the moment, 1 at the span's far end).
+ */
+export function trailOf(snaps: readonly Snap[], end: number, hours: number, most = 8): { snap: Snap; age: number }[] {
+  const span = hours * 3600
+  return thin(snaps.filter(snap => snap.t < end && snap.t >= end - span).sort((a, b) => a.t - b.t), most).map(snap => ({ snap, age: (end - snap.t) / span }))
+}

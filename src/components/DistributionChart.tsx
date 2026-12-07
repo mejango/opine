@@ -23,6 +23,8 @@ type Props = {
   lead?: ReactNode
   /** Set while the chart shows saved odds from the past: said in place of the drawing hint, and nothing can be drawn. */
   past?: string
+  /** The market at earlier hours, oldest first, drawn behind the curve and dimmer the older: age runs from 0 (just before) to 1. */
+  trail?: readonly { ranges: RangeBin[]; shares: number[]; age: number }[]
   ranges: RangeBin[]
   /** Probability per range. */
   shares: number[]
@@ -56,7 +58,7 @@ export function DistributionChart(props: Props) {
   return <Chart {...props} {...held} onShaping={on => setHeld(on ? { ranges: props.ranges, shares: props.shares, now: props.now, band: props.band } : null)} />
 }
 
-function Chart({ note, hidden, depth, lead, past, ranges, shares, now, band, mine, onMine, book, specs, reprice, forward, years, held: holdings, base, onTraded, onShaping, children }: Props & { onShaping: (on: boolean) => void }) {
+function Chart({ note, hidden, depth, lead, past, trail, ranges, shares, now, band, mine, onMine, book, specs, reprice, forward, years, held: holdings, base, onTraded, onShaping, children }: Props & { onShaping: (on: boolean) => void }) {
   const drag = useRef<{ x: number; y: number; width: number; moved: boolean; armed: boolean; timer?: ReturnType<typeof setTimeout>; from: Coefficients; median: number; grab: 'body' | 'left' | 'right'; at: number; /** The anchor the press landed on, if any. */ on?: 'body' | 'left' | 'right' | 'leftShoulder' | 'rightShoulder' } | null>(null)
   // A finger must rest on the chart for a moment before it shapes the curve, so a swipe still scrolls the page.
   const HOLD_MS = 180
@@ -116,6 +118,8 @@ function Chart({ note, hidden, depth, lead, past, ranges, shares, now, band, min
   const { edges, fit, curve, low, high, bars, line, marketPeak } = useMemo(() => plotOf(ranges, shares, fixed), [ranges, shares, fixed])
   if (curve && !fixed) setFrame({ strikes, low, high })
   const market = curve
+  // Earlier curves are drawn on the axis already fixed, so they wait for it.
+  const trails = useMemo(() => fixed ? (trail ?? []).flatMap(old => { const { line } = plotOf(old.ranges, old.shares, fixed); return line ? [{ line, age: old.age }] : [] }) : [], [trail, fixed])
   // The price under a mouse pointer, to read the chance of ending either side of it.
   const [probe, setProbe] = useState<number | null>(null)
   const own = useMemo(() => {
@@ -194,7 +198,7 @@ function Chart({ note, hidden, depth, lead, past, ranges, shares, now, band, min
   }
   useEffect(() => { reshaping.current = { shape, move } })
   // The frame grows to hold the user's curve whole, so its peak is never cut off at the top.
-  const peak = Math.max(marketPeak, ...bands.map(item => item.highest), ...(own ? own.line.map(bucket => bucket.density) : []))
+  const peak = Math.max(marketPeak, ...trails.flatMap(old => old.line.map(bucket => bucket.density)), ...bands.map(item => item.highest), ...(own ? own.line.map(bucket => bucket.density) : []))
   const span = high - low
   const plotLeft = LEFT, plotWidth = width - LEFT - RIGHT, plotHeight = HEIGHT - TOP - BOTTOM
   const axis = HEIGHT - BOTTOM
@@ -426,6 +430,7 @@ function Chart({ note, hidden, depth, lead, past, ranges, shares, now, band, min
             <text x={under ? clear : at} y={TOP - 8} textAnchor={under ? 'start' : anchor}>{past ? 'Then' : 'Now'} {formatPrice(now)}</text>
           </g>
         })()}
+        {trails.map(old => <path key={old.age} className="chart-trail" pointerEvents="none" strokeOpacity={round(.1 + .5 * (1 - old.age))} d={steps(old.line)} />)}
         {line && <path className="chart-crowd-curve" pointerEvents="none" d={steps(line)} />}
         {own && <path className="chart-mine-curve" pointerEvents="none" d={steps(own.line)} />}
         {anchors && (['left', 'leftShoulder', 'body', 'rightShoulder', 'right'] as const).map(name => <circle key={name} className="chart-anchor" pointerEvents="none" cx={anchors[name].x} cy={anchors[name].y} r="5"
@@ -459,6 +464,7 @@ function Chart({ note, hidden, depth, lead, past, ranges, shares, now, band, min
       {depth && <span className="chart-note">{depth}</span>}
       {reading && <b className="chart-read">{formatPrice(reading.at)}: {reading.sides.below} below, {reading.sides.above} above{reading.mineAbove !== undefined && `. You say ${formatChance(reading.mineAbove)} above`}</b>}
       <span className="distribution-crowd">Market</span>
+      {trails.length > 0 && <span className="distribution-trail">Market earlier</span>}
       {bars.some(bar => bar.tail) && <span className="distribution-tail">Past the last strike</span>}
       {bands.length > 0 && <span className="distribution-band">Bid to ask</span>}
       {trade?.after && <span className="distribution-after">Market with your orders</span>}

@@ -146,3 +146,30 @@ Nothing is signed or sent. The page turns the drawn shape and the amount into th
 - [x] Testnet walk in the page: ETH 18 Dec, 10 orders, filled, panel returned to the new position
 
 Review: the rebuilt curve's strength is a guess (`CONVICTION`), its shape is not. The fill paid back more than the book estimate ($31.31 against $11.60), since market makers quoted inside the book.
+
+## Past curves behind the live one (2026-12-07)
+
+## Plan refinement
+
+- **Objective:** On an asset and date page the chart shows the market's curve at earlier hours behind the current one, dimmer the older, over the last 24 hours by default; the person can pick 3 days or 7 days, turn it off, scrub with the existing slider (the trail follows the time on show) and press Play to watch the span run forward to live. Cover cards are unchanged.
+- **System fit:** Evidence (the hourly record in `src/lib/history.ts`, served by `/api/history`, already loaded by `TimeBar`) → rule (`trailOf` in `src/domain/history.ts` picks the readings) → page state (`src/lib/past.ts` holds the span next to the time on show) → display (`DistributionChart` draws each reading through `plotOf` on the live axis). Nothing in orders, account or execution is touched.
+- **Reuse and simplicity:** Reuses the loaded series, `thin`, `drawable`, `plotOf` and the chart's own step path; no new fetch, route or dependency. The span choice is four plain buttons, not a dropdown. The existing drawing gestures are untouched.
+- **Evidence and unknowns:** Local `.history` holds 24 hourly BTC readings; production answered with 5 on 2026-12-07, so the server's record looks to restart on each deploy (to report, not fixed here). Cost of fitting eight extra curves per slider step is measured in the browser.
+- **Verification:** A vitest case for `trailOf`; `npm run check`; the page loaded locally with the saved hours: trail drawn, span buttons, Off, scrub, Play, a drag on the curve still shaping it, phone width.
+- **Resource budget:** One session, five files. Replan if fitting the past curves makes the slider or a drag stutter.
+
+- [x] `trailOf` and test
+- [x] Span in the page's time state, remembered in the browser
+- [x] Chart draws the trail; legend entry
+- [x] Play and span buttons on the time bar
+- [x] `npm run check`, browser check
+
+Review: `npm run check` green. In the browser on the 24 locally saved BTC hours: eight earlier curves drawn at 0.16 to 0.6 opacity, the trail follows the slider, Play ran 24 hours and ended live, Off removed the curves and stayed off after a reload, a drag still drew the person's own curve, phone width laid out. A slider step costs about 15 ms more with the trail on (dev build), so the fits are not cached. Not checked: a touch device. Not committed or pushed.
+
+## The hourly record must survive a deploy (2026-12-07)
+
+Found: production's first saved hour is 15:00 UTC on 7 Dec, and the last deploy was pushed at 15:06 UTC. The record is written to `.history` inside the container, which every deploy replaces.
+
+- [x] `src/lib/history.ts` writes to the Railway volume when one is attached (`RAILWAY_VOLUME_MOUNT_PATH`), and logs an error on Railway when none is
+- [ ] Attach a volume to the service in Railway (any mount path, for example `/data`), before the next push
+- [ ] Push, then confirm after a second deploy that the first saved hour is unchanged

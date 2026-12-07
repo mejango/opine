@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs'
-import { drawable, snapAt, snapOf, thin } from '@/domain/history'
+import { drawable, snapAt, snapOf, thin, trailOf } from '@/domain/history'
 import { describe, expect, it, vi } from 'vitest'
 import { cached } from '@/lib/derive'
 import { worstAtExpiry, change, costNow, partOf, decompose, holding, prepare, sharesFromHeld, SLIPPAGE, targetAtStrikes, volAtPrice, type BookOption, type HeldLeg, type Knot } from '@/domain/orders'
@@ -150,6 +150,9 @@ describe('a live Derive chain (ETH, 25 Dec 2026, read 2026-12-04)', () => {
     expect(snapAt(run, 3 * 3600 + 5)?.t).toBe(3 * 3600)
     expect(snapAt(run, -1)).toBeUndefined()
     expect(thin(run, 4).map(each => each.t / 3600)).toEqual([0, 3, 6, 9])
+    // The six hours before hour 7, at most three of them: the moment's own reading and anything later are left out.
+    expect(trailOf(run, 7 * 3600, 6, 3).map(each => [each.snap.t / 3600, each.age])).toEqual([[2, 5 / 6], [4, 3 / 6], [6, 1 / 6]])
+    expect(trailOf(run, 0, 6)).toEqual([])
     expect(thin(run, 100)).toHaveLength(10)
   })
 
