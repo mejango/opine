@@ -57,7 +57,7 @@ export function DistributionChart(props: Props) {
 }
 
 function Chart({ note, hidden, depth, lead, past, ranges, shares, now, band, mine, onMine, book, specs, reprice, forward, years, held: holdings, base, onTraded, onShaping, children }: Props & { onShaping: (on: boolean) => void }) {
-  const drag = useRef<{ x: number; y: number; width: number; moved: boolean; armed: boolean; timer?: ReturnType<typeof setTimeout>; from: Coefficients; median: number; grab: 'body' | 'left' | 'right'; at: number; /** The anchor the press landed on, if any. */ on?: 'body' | 'left' | 'right' } | null>(null)
+  const drag = useRef<{ x: number; y: number; width: number; moved: boolean; armed: boolean; timer?: ReturnType<typeof setTimeout>; from: Coefficients; median: number; grab: 'body' | 'left' | 'right'; at: number; /** The anchor the press landed on, if any. */ on?: 'body' | 'left' | 'right' | 'leftShoulder' | 'rightShoulder' } | null>(null)
   // A finger must rest on the chart for a moment before it shapes the curve, so a swipe still scrolls the page.
   const HOLD_MS = 180
   const [held, setHeld] = useState(false)
@@ -226,7 +226,9 @@ function Chart({ note, hidden, depth, lead, past, ranges, shares, now, band, min
       const slope = Math.atan2(y(Math.min(next.density, peak)) - y(Math.min(before.density, peak)), x(next.upper) - x(before.lower))
       return { x: x(price), y: y(Math.min(here.density, peak)), slope }
     }
-    return { left: on(clamp(curve.quantile(.1))), body: { ...on(summit), x: x(summit), slope: 0 }, right: on(clamp(curve.quantile(.9))) }
+    // A tail's dot stays a little inside the frame when its price runs off the side, so it can still be caught.
+    const inside = (price: number) => Math.min(high - span * .03, Math.max(low + span * .03, price))
+    return { left: on(inside(curve.quantile(.1))), leftShoulder: on(inside(curve.quantile(.25))), body: { ...on(summit), x: x(summit), slope: 0 }, rightShoulder: on(inside(curve.quantile(.75))), right: on(inside(curve.quantile(.9))) }
   })() : null
   // Where a pointer is on the drawing, in the drawing's own units.
   const spot = (event: { clientX: number; clientY: number }) => {
@@ -236,14 +238,15 @@ function Chart({ note, hidden, depth, lead, past, ranges, shares, now, band, min
   const anchorNear = (event: { clientX: number; clientY: number }) => {
     if (!anchors) return undefined
     const [sx, sy] = spot(event)
-    const near = (['left', 'body', 'right'] as const).map(name => ({ name, far: Math.hypot(anchors[name].x - sx, anchors[name].y - sy) })).sort((a, b) => a.far - b.far)[0]
+    const near = (['left', 'leftShoulder', 'body', 'rightShoulder', 'right'] as const).map(name => ({ name, far: Math.hypot(anchors[name].x - sx, anchors[name].y - sy) })).sort((a, b) => a.far - b.far)[0]
     return near.far <= 28 ? near.name : undefined
   }
   // Letting go of an anchor, tapped or dragged, shows its handle where the anchor now is. Letting go anywhere else puts it away.
   const tap = () => {
     const start = drag.current
     if (!start || !anchors) return
-    if (!start.on) return setPicked(null)
+    // A shoulder has no handle: it is only dragged.
+    if (!start.on || start.on === 'leftShoulder' || start.on === 'rightShoulder') return setPicked(null)
     // A long handle is a long lever: the same move of the hand turns it less.
     const reach = start.on === 'body' ? 96 : 68, slope = anchors[start.on].slope, out = start.on === 'left' ? -1 : 1
     setPicked({ anchor: start.on, dx: Math.cos(slope) * reach * out, dy: Math.sin(slope) * reach * out })
@@ -364,6 +367,13 @@ function Chart({ note, hidden, depth, lead, past, ranges, shares, now, band, min
           }
           // Sideways moves the curve by the same distance on the price axis. Its peak follows the pointer: up makes it
           // taller and narrower, down flatter and wider.
+          if (start.on === 'leftShoulder' || start.on === 'rightShoulder') {
+            // A shoulder pulled up or outward fills the shoulders and thins the far tails; down or inward, the middle
+            // grows pointier and the far tails longer. The median and the two tail dots hold still.
+            const outward = (event.clientX - start.x) * (start.on === 'leftShoulder' ? -1 : 1)
+            onMine?.(sharpen(start.from, Math.exp(-(outward + start.y - event.clientY) / 140)))
+            return
+          }
           const moved = (event.clientX - start.x) / start.width * width / plotWidth * span
           const grab = start.grab
           if (grab !== 'body') {
@@ -394,7 +404,7 @@ function Chart({ note, hidden, depth, lead, past, ranges, shares, now, band, min
             return event.shiftKey || ['ArrowUp', 'ArrowDown'].includes(event.key) ? move(shape, 1, wider ? 1.05 : 1 / 1.05) : move(shape, up ? 1.015 : 1 / 1.015, 1)
           }
         }}>
-        <desc id={descriptionId}>Bars show the chance of each price range divided by its width; the line is a smooth curve through them. The dashed bars at either end are the tails beyond the listed strikes.{shape ? ' Drag to draw your own shape: sideways to move it, up to make it taller and narrower, down to make it flatter and wider. The three dots mark where it is held: tap one for a handle, then pull the handle longer or shorter, or turn it. Drag one of its tails sideways to pull that tail alone, or lift it to draw the centre toward that side. Pinch with one finger above the other, or hold Shift and drag up or down, to sharpen or flatten the middle. Pinch to narrow it or spread to widen it. The left and right arrows move it; up and down do the same as dragging.' : ''}</desc>
+        <desc id={descriptionId}>Bars show the chance of each price range divided by its width; the line is a smooth curve through them. The dashed bars at either end are the tails beyond the listed strikes.{shape ? ' Drag to draw your own shape: sideways to move it, up to make it taller and narrower, down to make it flatter and wider. The dots mark where it is held: tap a tail or the peak for a handle, then pull the handle longer or shorter, or turn it. Drag a dot on either shoulder up or outward to fill the shoulders and thin the far tails, down or inward for the reverse. Drag one of its tails sideways to pull that tail alone, or lift it to draw the centre toward that side. Pinch with one finger above the other, or hold Shift and drag up or down, to sharpen or flatten the middle. Pinch to narrow it or spread to widen it. The left and right arrows move it; up and down do the same as dragging.' : ''}</desc>
         <defs><pattern id={dots} width="7" height="7" patternUnits="userSpaceOnUse">
           <circle cx="2" cy="2" r="1.7" className="dot-a" /><circle cx="5.5" cy="5" r="1.5" className="dot-b" /><circle cx="5" cy="1.5" r=".9" className="dot-c" />
         </pattern></defs>
@@ -418,7 +428,7 @@ function Chart({ note, hidden, depth, lead, past, ranges, shares, now, band, min
         })()}
         {line && <path className="chart-crowd-curve" pointerEvents="none" d={steps(line)} />}
         {own && <path className="chart-mine-curve" pointerEvents="none" d={steps(own.line)} />}
-        {anchors && (['left', 'body', 'right'] as const).map(name => <circle key={name} className="chart-anchor" pointerEvents="none" cx={anchors[name].x} cy={anchors[name].y} r="5"
+        {anchors && (['left', 'leftShoulder', 'body', 'rightShoulder', 'right'] as const).map(name => <circle key={name} className="chart-anchor" pointerEvents="none" cx={anchors[name].x} cy={anchors[name].y} r="5"
           data-picked={picked?.anchor === name ? 'true' : undefined} />)}
         {handle && <g className="chart-handle">
           <line x1={handle.ends[0][0]} y1={handle.ends[0][1]} x2={handle.ends[1][0]} y2={handle.ends[1][1]} pointerEvents="none" />
