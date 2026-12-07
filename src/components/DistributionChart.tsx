@@ -410,7 +410,7 @@ function Chart({ note, hidden, depth, lead, past, ranges, shares, now, band, min
           const at = x(clamp(now))
           const anchor = at < width * .15 ? 'start' : at > width * .85 ? 'end' : 'middle'
           // The slider sits in the top left corner of a wide chart: a price that far left is labelled just past its end.
-          const clear = past ? 556 : 330, under = !!lead && width >= 660 && at < clear + 50
+          const clear = past ? 420 : 330, under = !!lead && width >= 660 && at < clear + 50
           return <g className="chart-now" pointerEvents="none">
             <line x1={at} x2={at} y1={axis} y2={TOP} />
             <text x={under ? clear : at} y={TOP - 8} textAnchor={under ? 'start' : anchor}>{past ? 'Then' : 'Now'} {formatPrice(now)}</text>

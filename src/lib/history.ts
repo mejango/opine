@@ -1,8 +1,8 @@
 import { appendFile, mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { rebuilt, snapOf, thin, type PastTrade, type Snap } from '@/domain/history'
+import { snapOf, thin, type Snap } from '@/domain/history'
 import { impliedDistribution } from '@/domain/implied'
-import { listAssets, readAsset, readTickers, readTrades } from './derive'
+import { listAssets, readAsset, readTickers } from './derive'
 import { NETWORK, parseChain } from './derive-wire'
 
 // ponytail: one file per asset and date, a line per hour, on the server's own disk. Nothing is pruned and one server
@@ -34,43 +34,7 @@ export async function recordDue(nowMs = Date.now()): Promise<void> {
     }
     last = slot
     await writeFile(join(DIR, 'last'), String(slot))
-    await backfill(slot).catch(error => console.error('history backfill:', error))
   } finally { busy = false }
-}
-
-/** How many days before recording began are rebuilt from Derive's public trades, one rough reading a day. */
-const DAYS = 7
-/**
- * Once per history folder: fills the days before recording began. Each reading stands at the end of a day and is
- * rebuilt from that day's trades, so it is rougher than a recorded hour and absent where too little traded.
- */
-async function backfill(slot: number): Promise<void> {
-  const marker = join(DIR, 'backfilled')
-  if (await readFile(marker, 'utf8').then(() => true, () => false)) return
-  for (const asset of await listAssets()) {
-    const expiries = await readAsset(asset).then(read => read.expiries, () => [])
-    for (let day = DAYS; day >= 1; day--) {
-      const t = slot - (day - 1) * 24 * HOUR - HOUR, from = t - 24 * HOUR
-      const byDate = new Map<string, PastTrade[]>()
-      try {
-        // ponytail: at most 20,000 trades a day per asset are read; the busiest asset sees about 3,500.
-        for (let page = 1, pages = 1; page <= Math.min(pages, 20); page++) {
-          const read = await readTrades(asset, from * 1000, t * 1000, page)
-          pages = read.pages
-          for (const trade of read.trades) {
-            const [, date, strike, type] = trade.instrument_name.split('-')
-            if (type !== 'C' && type !== 'P') continue
-            byDate.set(date, [...byDate.get(date) ?? [], { at: trade.timestamp / 1000, strike: Number(strike?.replace('_', '.')), type, mark: Number(trade.mark_price), index: Number(trade.index_price) }])
-          }
-        }
-      } catch { continue }
-      for (const expiry of expiries) {
-        const snap = rebuilt(byDate.get(expiry.date) ?? [], expiry.at, t)
-        if (snap) await appendFile(join(DIR, `${asset}-${expiry.date}.jsonl`), `${JSON.stringify(snap)}\n`)
-      }
-    }
-  }
-  await writeFile(marker, String(slot))
 }
 
 /** The saved readings for one asset's dates, or one date's assets, by "ASSET-DATE". */

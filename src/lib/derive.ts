@@ -84,13 +84,6 @@ export function readAsset(asset: string): Promise<{ expiries: Expiry[]; specs: S
   })
 }
 
-/** One page of an asset's option trades between two moments (milliseconds), newest first, up to 1,000. */
-export async function readTrades(asset: string, fromMs: number, toMs: number, page: number): Promise<{ trades: { instrument_name: string; timestamp: number; mark_price: string; index_price: string }[]; pages: number }> {
-  const result = await post('get_trade_history', { instrument_type: 'option', currency: asset, from_timestamp: fromMs, to_timestamp: toMs, page, page_size: 1000 }) as
-    { trades: { instrument_name: string; timestamp: number; mark_price: string; index_price: string }[]; pagination: { num_pages: number } }
-  return { trades: result.trades, pages: result.pagination.num_pages }
-}
-
 /** One expiry's option tickers. Up to two minutes old on the first paint: the browser's socket brings the page current within a second. */
 export function readTickers(asset: string, expiry: Expiry): Promise<Tickers> {
   return cached(`tickers:${asset}:${expiry.date}`, 10_000, 120_000, async () =>

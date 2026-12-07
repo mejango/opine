@@ -15,12 +15,11 @@ export function TimeBar({ query }: { /** Which markets: "asset=ETH" or "expiry=2
     return () => { stale = true; setPast({ at: null, series: {} }) }
   }, [query])
   const times = useMemo(() => [...new Set(Object.values(series).flatMap(snaps => snaps.map(snap => snap.t)))].sort((a, b) => a - b), [series])
-  const rough = at !== null && Object.values(series).some(snaps => snaps.some(snap => snap.t === at && snap.rough))
   if (!times.length) return null
   return <div className="time-bar">
     <input type="range" aria-label="Time shown" aria-valuetext={at === null ? 'Live' : `${stamp.format(at * 1000)} UTC`} min={0} max={times.length} step={1}
       value={at === null ? times.length : times.indexOf(at)} onChange={event => setPast({ at: times[Number(event.target.value)] ?? null })} />
-    {at !== null && <span>{stamp.format(at * 1000)} UTC{rough && ', rebuilt from trades'}</span>}
+    {at !== null && <span>{stamp.format(at * 1000)} UTC</span>}
     <button type="button" aria-pressed={at === null} onClick={() => setPast({ at: null })}>Live</button>
   </div>
 }

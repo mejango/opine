@@ -169,7 +169,7 @@ function black(type: 'C' | 'P', forward: number, strike: number, years: number, 
 }
 
 /** The vol that prices an option at this price (Black 76). 0 when there is none: a price at or below what the option is already worth, or beyond any vol. */
-export function volPricing(type: 'C' | 'P', strike: number, target: number, forward: number, years: number): number {
+function volPricing(type: 'C' | 'P', strike: number, target: number, forward: number, years: number): number {
   if (!(target > intrinsic(type, strike, forward)) || !(forward > 0) || !(years > 0)) return 0
   let low = 1e-4, high = 10
   if (black(type, forward, strike, years, high) < target) return 0

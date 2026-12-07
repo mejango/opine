@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs'
-import { drawable, rebuilt, snapAt, snapOf, thin } from '@/domain/history'
+import { drawable, snapAt, snapOf, thin } from '@/domain/history'
 import { describe, expect, it, vi } from 'vitest'
 import { cached } from '@/lib/derive'
 import { worstAtExpiry, change, costNow, partOf, decompose, holding, prepare, sharesFromHeld, SLIPPAGE, targetAtStrikes, volAtPrice, type BookOption, type HeldLeg, type Knot } from '@/domain/orders'
@@ -151,26 +151,6 @@ describe('a live Derive chain (ETH, 25 Dec 2026, read 2026-12-04)', () => {
     expect(snapAt(run, -1)).toBeUndefined()
     expect(thin(run, 4).map(each => each.t / 3600)).toEqual([0, 3, 6, 9])
     expect(thin(run, 100)).toHaveLength(10)
-  })
-
-  it('rebuilds past odds from a day of trades, and declines when too few strikes traded', () => {
-    const expiryAt = 30 * 24 * 3600, t = 3600, index = 1500, vol = .6, years = (expiryAt - 1800) / (365 * 24 * 3600)
-    // Each trade's fair price is a Black 76 call or put at 60% vol.
-    const root = vol * Math.sqrt(years)
-    const fair = (type: 'C' | 'P', strike: number) => {
-      const d1 = (Math.log(index / strike) + root * root / 2) / root, call = index * normalCdf(d1) - strike * normalCdf(d1 - root)
-      return type === 'C' ? call : call - index + strike
-    }
-    const trades = [1100, 1200, 1300, 1400, 1500, 1600, 1700, 1800, 2000].map(strike => ({ at: 1800, strike, type: strike < index ? 'P' as const : 'C' as const, mark: fair(strike < index ? 'P' : 'C', strike), index }))
-    const snap = rebuilt(trades, expiryAt, t)!
-    expect(snap.rough).toBe(true)
-    expect(snap.shares.reduce((sum, share) => sum + share, 0)).toBeCloseTo(1, 3)
-    // At a flat 60% vol the chance of ending above the price now is a little under half.
-    const above = snap.shares.filter((_, at) => at > 0 && snap.edges[at - 1] >= index).reduce((sum, share) => sum + share, 0)
-    expect(above).toBeGreaterThan(.4)
-    expect(above).toBeLessThan(.5)
-    expect(rebuilt(trades.slice(0, 3), expiryAt, t)).toBeNull()
-    expect(rebuilt(trades.map(trade => ({ ...trade, at: t + 60 })), expiryAt, t)).toBeNull()
   })
 
   it('answers for a moved shape as one distribution, equal to the market when untouched', () => {
