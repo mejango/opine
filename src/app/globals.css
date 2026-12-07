@@ -220,7 +220,7 @@ footer { display: flex; gap: 24px; border-top: 1px solid var(--line); padding-bl
 .distribution-crowd, .distribution-tail, .distribution-band, .distribution-mine, .distribution-trail { display: inline-flex; align-items: center; gap: 6px; }
 .distribution-band::before { content: ''; width: 14px; height: 10px; background: #2a234233; }
 .distribution-mine::before { content: ''; width: 20px; border-top: 3px solid var(--blue); }
-.distribution-trail::before { content: ''; width: 20px; border-top: 1.4px solid color-mix(in srgb, var(--cta) 45%, transparent); }
+.distribution-trail::before { content: ''; width: 20px; border-top: 1.4px solid color-mix(in srgb, var(--cta) 30%, transparent); }
 .distribution-after { display: inline-flex; align-items: center; gap: 6px; }
 .distribution-after::before { content: ''; width: 20px; border-top: 2px dashed var(--blue); }
 .chart-after { fill: none; stroke: var(--blue); stroke-width: 1.6; stroke-dasharray: 5 3; }

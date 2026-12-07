@@ -430,7 +430,7 @@ function Chart({ note, hidden, depth, lead, past, trail, ranges, shares, now, ba
             <text x={under ? clear : at} y={TOP - 8} textAnchor={under ? 'start' : anchor}>{past ? 'Then' : 'Now'} {formatPrice(now)}</text>
           </g>
         })()}
-        {trails.map(old => <path key={old.age} className="chart-trail" pointerEvents="none" strokeOpacity={round(.1 + .5 * (1 - old.age))} d={steps(old.line)} />)}
+        {trails.map(old => <path key={old.age} className="chart-trail" pointerEvents="none" strokeOpacity={round(.05 + .27 * (1 - old.age))} d={steps(old.line)} />)}
         {line && <path className="chart-crowd-curve" pointerEvents="none" d={steps(line)} />}
         {own && <path className="chart-mine-curve" pointerEvents="none" d={steps(own.line)} />}
         {anchors && (['left', 'leftShoulder', 'body', 'rightShoulder', 'right'] as const).map(name => <circle key={name} className="chart-anchor" pointerEvents="none" cx={anchors[name].x} cy={anchors[name].y} r="5"
