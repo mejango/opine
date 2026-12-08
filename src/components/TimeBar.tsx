@@ -26,10 +26,10 @@ export function TimeBar({ query, trail: trailed }: { /** Which markets: "asset=E
   }
   const shown = at !== null && <span>{stamp.format(at * 1000)} UTC</span>
   // On a chart the choice of drawing comes first. The candles are themselves the way through time, so the slider and
-  // Live belong to the graph alone; the candles keep only how far back they reach.
+  // Live belong to the curve alone; the candles keep only how far back they reach.
   const candles = trailed && view === 'candles'
   return <div className="time-bar">
-    {trailed && <span className="time-view">Mode: <button type="button" aria-label={`Mode: ${candles ? 'candles' : 'graph'}. Switch to ${candles ? 'graph' : 'candles'}`} onClick={() => setPast({ view: candles ? 'curve' : 'candles' })}>{candles ? 'candles' : 'graph'}</button></span>}
+    {trailed && <span className="time-view">Mode: <button type="button" aria-label={`Mode: ${candles ? 'candles' : 'curve'}. Switch to ${candles ? 'curve' : 'candles'}`} onClick={() => setPast({ view: candles ? 'curve' : 'candles' })}>{candles ? 'candles' : 'curve'}</button></span>}
     {candles ? <span className="time-more">
       <span role="group" aria-label="How far back">{TRAILS.filter(([hours]) => hours).map(([hours, text]) =>
         <button key={hours} type="button" aria-pressed={(trail || 24) === hours} onClick={() => setPast({ trail: hours })}>{text}</button>)}</span>
