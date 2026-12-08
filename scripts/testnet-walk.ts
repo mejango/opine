@@ -36,7 +36,7 @@ const calls = tickers.filter(([name]) => name.endsWith('-C')).map(([name, t]) =>
 const at = calls.findIndex(call => call.strike >= calls[0].spot), low = calls[at], high = calls[at + 1]
 console.log('spread', low, high)
 const legs = [{ instrument: low.name, side: 'buy' as const, amount: 0.1, price: low.ask }, { instrument: high.name, side: 'sell' as const, amount: 0.1, price: high.bid }]
-console.log('take', await take(trader, account.subaccountId, legs, 0.1 * (high.strike - low.strike)).catch(error => `refused: ${errorText(error)}`))
+console.log('take', await take(trader, account.subaccountId, legs, 0.1 * (high.strike - low.strike), 0, 0.1).catch(error => `refused: ${errorText(error)}`))
 console.log('rest', await rest(trader, account.subaccountId, [{ instrument: low.name, side: 'buy', amount: 0.1, price: Math.max(0.1, Math.floor(low.bid * 5) / 10) }], 0.1, await keyEnds(trader, wallet.address, store)))
 
 // With `close` as the last argument, what the positions page does: read what is held, close each trade whole through one quote, take resting orders off.

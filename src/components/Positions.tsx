@@ -12,6 +12,7 @@ import { Wallets } from './Wallets'
 
 // Derive shows a fill, a cancel or a withdrawal on the account a moment after accepting it.
 const settled = () => new Promise(resolve => setTimeout(resolve, 3_000))
+const maxCents = (usdc: number) => Math.floor(usdc * 100 + 1e-9) / 100
 const signed = (value: number) => `${value < 0 ? '-' : '+'}${dollars(Math.abs(value))}`
 const tone = (value: number) => value > 0 ? 'profit' : value < 0 ? 'loss' : undefined
 /** ETH-20261218-1500-C as its parts. */
@@ -31,6 +32,9 @@ export function Positions() {
   const [closing, setClosing] = useState<{ key: string; text?: string; quote?: Quote; legs?: Position[] } | null>(null)
   // The account money is being taken out of, and how much.
   const [out, setOut] = useState<{ id: number; amount: string; text?: string } | null>(null)
+  const [cancelling, setCancelling] = useState<string[]>([])
+  const [cancellingAll, setCancellingAll] = useState(false)
+  const [disconnecting, setDisconnecting] = useState(false)
 
   const load = useCallback(async () => {
     const session = current()
@@ -46,7 +50,7 @@ export function Positions() {
   useEffect(() => {
     // A browser that was connected before shows at once, with no prompt. Then about every 30 s, not on every tick.
     const first = setTimeout(() => restore().then(load, () => {}), 0), again = setInterval(load, 30_000)
-    const unwatch = watch(() => { setHeld(null); setClosing(null); setOut(null); setStatus(null) })
+    const unwatch = watch(() => { setHeld(null); setClosing(null); setOut(null); setStatus(null); setCancelling([]); setCancellingAll(false); setDisconnecting(false) })
     return () => { clearTimeout(first); clearInterval(again); unwatch() }
   }, [load])
 
@@ -60,7 +64,7 @@ export function Positions() {
 
   if (!TRADING) return <p className="facts">Trading is not switched on here yet.</p>
   if (!held) return <div className="positions">
-    {choice ? <Wallets list={choice} onPick={link} /> : <button type="button" className="cta" disabled={status === 'Connecting'} onClick={() => link()}>{status === 'Connecting' ? 'Check your wallet' : 'Connect wallet'}</button>}
+    {choice ? <Wallets list={choice} onPick={link} onCancel={() => setChoice(null)} /> : <button type="button" className="cta" disabled={status === 'Connecting'} onClick={() => link()}>{status === 'Connecting' ? 'Check your wallet' : 'Connect wallet'}</button>}
     {status && status !== 'Connecting' && <p className="error" role="alert">{status}</p>}
   </div>
 
@@ -114,13 +118,34 @@ export function Positions() {
   }
   async function drop(subaccountId: number, order: Resting) {
     const session = current()
-    if (!session) return
-    try { await session.lib.cancel(await client(session), subaccountId, order); await settled(); await load() } catch (error) { setStatus(failure(error)) }
+    if (!session || cancelling.includes(order.id)) return
+    setStatus(null)
+    setCancelling(prev => [...prev, order.id])
+    try { await session.lib.cancel(await client(session), subaccountId, order); await settled(); await load() }
+    catch (error) { setStatus(failure(error)) }
+    finally { setCancelling(prev => prev.filter(id => id !== order.id)) }
+  }
+  async function dropAll() {
+    const session = current()
+    if (!session || cancellingAll || !waiting.length) return
+    setStatus(null)
+    setCancellingAll(true)
+    try {
+      const link = await client(session)
+      for (const order of waiting) await session.lib.cancel(link, order.subaccountId, order)
+      await settled()
+      await load()
+    } catch (error) {
+      setStatus(failure(error))
+      await load()
+    } finally {
+      setCancellingAll(false)
+    }
   }
   async function takeOut(account: Holding) {
-    const session = current(), amount = Number(out?.amount)
+    const session = current(), amount = Number(out?.amount), max = maxCents(account.available)
     if (!session || !out) return
-    if (!(amount > 0 && amount <= account.usdc)) return setOut({ ...out, text: `Enter up to ${dollars(account.usdc)}.` })
+    if (!(amount > 0 && amount <= max + 1e-9)) return setOut({ ...out, text: `Enter up to ${dollars(max)}.` })
     try {
       setOut({ ...out, text: 'Confirm in your wallet' })
       await session.lib.withdrawUsdc(session.signer, account.subaccountId, amount)
@@ -152,9 +177,10 @@ export function Positions() {
           </span> : <button type="button" className="quiet" disabled={!!mine?.text && !/\.$/.test(mine.text)} onClick={() => price(key, trade.subaccountId, trade.legs)}>Close</button>}
         </header>
         {mine?.text && <p className="positions-note" role="status">{mine.text}</p>}
+        {mine?.quote && <p className="hint positions-note">Quotes expire quickly. Press Close to confirm or Keep to drop.</p>}
         {one?.text && <p className="positions-note" role="status">{one.text}</p>}
         {one?.quote && left < 0 && <p className="positions-note" role="status">What is left of this trade can then lose {Number.isFinite(left) ? `up to ${dollars(-left)}` : 'without limit'} at expiry.</p>}
-        <table>
+        <table className="positions-legs">
           <thead><tr><th scope="col">Option</th><th scope="col">Amount</th><th scope="col">Paid</th><th scope="col">Now</th><th scope="col">Worth</th><th scope="col">Profit</th>{trade.legs.length > 1 && <th scope="col"><span className="visually-hidden">Close</span></th>}</tr></thead>
           <tbody>{trade.legs.toSorted((a, b) => named(a.instrument).at - named(b.instrument).at).map(leg => {
             const quoted = one?.key === `${key}|${leg.instrument}` && one.quote ? one.quote : null
@@ -177,15 +203,20 @@ export function Positions() {
       </section>
     })}
     {waiting.length > 0 && <section aria-label="Waiting on the book">
-      <header><h2>Waiting on the book</h2></header>
+      <header>
+        <h2>Waiting on the book</h2>
+        {waiting.length > 1 && <button type="button" className="quiet" disabled={cancellingAll} onClick={dropAll}>{cancellingAll ? 'Cancelling all' : 'Cancel all'}</button>}
+      </header>
       <table>
         <thead><tr><th scope="col">Option</th><th scope="col">Side</th><th scope="col">Amount</th><th scope="col">Price</th><th scope="col"><span className="visually-hidden">Cancel</span></th></tr></thead>
-        <tbody>{waiting.map(order => <tr key={order.id}>
+        <tbody>{waiting.map(order => {
+          const busy = cancellingAll || cancelling.includes(order.id)
+          return <tr key={order.id}>
           <td>{named(order.instrument).asset} {named(order.instrument).option}, {named(order.instrument).on}</td>
           <td className={order.side === 'buy' ? 'profit' : 'loss'}>{order.side === 'buy' ? 'Buy' : 'Sell'}</td>
           <td>{order.amount}{order.filled > 0 && `, ${order.filled} filled`}</td><td>{dollars(order.price)}</td>
-          <td><button type="button" className="quiet" onClick={() => drop(order.subaccountId, order)}>Cancel</button></td>
-        </tr>)}</tbody>
+          <td><button type="button" className="quiet" disabled={busy} onClick={() => drop(order.subaccountId, order)}>{busy ? 'Cancelling' : 'Cancel'}</button></td>
+        </tr>})}</tbody>
       </table>
     </section>}
     {held.length > 0 && <section aria-label="Your funds on Derive">
@@ -194,19 +225,20 @@ export function Positions() {
         <thead><tr><th scope="col">Trades</th><th scope="col">USDC</th><th scope="col"><span className="visually-hidden">Withdraw</span></th></tr></thead>
         <tbody>{held.map(account => {
           const mine = out?.id === account.subaccountId ? out : null, waits = mine?.text === 'Confirm in your wallet'
+          const free = maxCents(account.available)
           return <tr key={account.subaccountId}>
             <td>{account.assets.join(', ') || 'Other'}</td>
-            <td>{dollars(account.usdc)}</td>
+            <td>{dollars(account.usdc)}{free < maxCents(account.usdc) && <small>{dollars(free)} free</small>}</td>
             <td>{mine ? <span className="positions-confirm">
-              <label className="positions-out">$<input aria-label="Dollars to withdraw" type="number" inputMode="decimal" min="0" max={account.usdc} step="1" value={mine.amount} onChange={event => setOut({ id: mine.id, amount: event.target.value })} /></label>
+              <label className="positions-out">$<input aria-label="Dollars to withdraw" type="number" inputMode="decimal" min="0" max={free} step="0.01" value={mine.amount} onChange={event => setOut({ id: mine.id, amount: event.target.value })} /></label>
               <button type="button" className="cta" disabled={waits} onClick={() => takeOut(account)}>{waits ? mine.text : 'Withdraw to your wallet'}</button>
               <button type="button" className="quiet" disabled={waits} onClick={() => setOut(null)}>Keep</button>
               {!waits && <small role="status">{mine.text ?? 'Derive charges up to $1.'}</small>}
-            </span> : account.usdc > 0 && <button type="button" className="quiet" onClick={() => setOut({ id: account.subaccountId, amount: String(Math.floor(account.usdc)) })}>Withdraw</button>}</td>
+            </span> : free > 0 && <button type="button" className="quiet" onClick={() => setOut({ id: account.subaccountId, amount: String(free) })}>Withdraw</button>}</td>
           </tr>
         })}</tbody>
       </table>
     </section>}
-    <p className="positions-end"><button type="button" className="quiet" onClick={() => disconnect().catch(error => setStatus(failure(error)))}>Disconnect</button> Ends Opine&apos;s permission to trade for you, within six minutes.</p>
+    <p className="positions-end"><button type="button" className="quiet" disabled={disconnecting} onClick={() => { setDisconnecting(true); disconnect().catch(error => { setStatus(failure(error)); setDisconnecting(false) }) }}>{disconnecting ? 'Check your wallet' : 'Disconnect'}</button> Ends Opine&apos;s permission to trade for you, within six minutes.</p>
   </div>
 }

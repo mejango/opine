@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { ImageResponse } from 'next/og'
 import { drawable, trailOf } from '@/domain/history'
 import { impliedDistribution } from '@/domain/implied'
-import { chanceEitherSide, formatPrice, middlePrice, plotOf } from '@/domain/ranges'
+import { chanceEitherSide, decodeCurve, densityLine, formatPrice, middlePrice, plotOf, priceCurve } from '@/domain/ranges'
 import { listAssets, readAsset, readTickers } from '@/lib/derive'
 import { chooseExpiry, parseChain } from '@/lib/derive-wire'
 import { past } from '@/lib/history'
@@ -43,8 +43,11 @@ export async function GET(request: Request) {
       const old = drawable(snap), earlier = plotOf(old.ranges, old.shares, { low, high }).line
       return earlier ? [{ line: earlier, age }] : []
     })
+    const sharedFit = decodeCurve(params.get('v'))
+    const sharedCurve = sharedFit ? priceCurve(sharedFit) : null
+    const sharedLine = sharedCurve ? densityLine(sharedCurve, low, high) : null
 
-    const peak = Math.max(plot.marketPeak, ...trails.flatMap(old => old.line.map(bucket => bucket.density)))
+    const peak = Math.max(plot.marketPeak, ...trails.flatMap(old => old.line.map(bucket => bucket.density)), ...(sharedLine ?? []).map(bucket => bucket.density))
     const round = (value: number) => Math.round(value * 10) / 10
     const x = (price: number) => round(LEFT + (price - low) / (high - low) * (RIGHT - LEFT))
     const y = (density: number) => round(AXIS - Math.min(density, peak) / peak * (AXIS - TOP))
@@ -66,6 +69,7 @@ ${bars.map(bar => `<rect x="${x(bar.from) + 1}" y="${y(bar.density)}" width="${M
 ${trails.map(old => `<path d="${path(old.line)}" fill="none" stroke="${CTA}" stroke-width="2.4" stroke-opacity="${round(.5 + 3 * (1 - old.age)) / 10}"/>`).join('')}
 ${now === undefined ? '' : `<line x1="${x(now)}" x2="${x(now)}" y1="${AXIS}" y2="${TOP - 14}" stroke="${ACCENT}" stroke-width="3"/>`}
 <path d="${path(line)}" fill="none" stroke="${CTA}" stroke-width="4.5" stroke-linejoin="round"/>
+${sharedLine ? `<path d="${path(sharedLine)}" fill="none" stroke="#33407f" stroke-width="5" stroke-linejoin="round"/>` : ''}
 <line x1="${LEFT}" x2="${RIGHT}" y1="${AXIS}" y2="${AXIS}" stroke="#b98a5a" stroke-width="1.5"/>
 </svg>`
 
@@ -81,7 +85,7 @@ ${now === undefined ? '' : `<line x1="${x(now)}" x2="${x(now)}" y1="${AXIS}" y2=
       <div style={{ position: 'absolute', left: LEFT, top: 28, display: 'flex', alignItems: 'center', fontWeight: 700, fontSize: 34 }}><img alt="" width={36} height={43} src={await loadTree()} style={{ marginRight: 10 }} />Opine</div>
       <div style={{ position: 'absolute', right: W - RIGHT, top: 42, display: 'flex', fontSize: 22, color: MUTED }}>opine.money</div>
       <div style={{ position: 'absolute', left: LEFT, top: 82, display: 'flex', fontSize: 72, letterSpacing: -1 }}>{`Where will ${asset} be on ${when}?`}</div>
-      <div style={{ position: 'absolute', left: LEFT, top: 180, display: 'flex', fontSize: 28 }}>{`${formatPrice(middle)}: ${sides.below} below, ${sides.above} above`}</div>
+      <div style={{ position: 'absolute', left: LEFT, top: 180, display: 'flex', fontSize: 28 }}>{sharedCurve ? `Market middle ${formatPrice(middle)}, shared view ${formatPrice(sharedCurve.quantile(.5))}` : `${formatPrice(middle)}: ${sides.below} below, ${sides.above} above`}</div>
       {now !== undefined && label(Math.min(RIGHT - 110, Math.max(LEFT + 110, x(now))), TOP - 50, `Now ${formatPrice(now)}`, { fontSize: 24, color: ACCENT })}
       {ticks.map(tick => label(x(tick), AXIS + 10, formatPrice(tick), { fontSize: 20, color: MUTED }))}
     </div>, { width: W, height: H, fonts: await loadFonts(), headers: { 'Cache-Control': 'public, max-age=300' } })

@@ -6,7 +6,7 @@ import { setPast, TRAILS, usePastState } from '@/lib/past'
 const stamp = new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 
 /** A slider back through the saved hours of the markets on this page, and the way back to live. Absent until an hour has been saved. */
-export function TimeBar({ query, trail: trailed }: { /** Which markets: "asset=ETH" or "expiry=20261218". */ query: string; /** On a chart that draws earlier curves behind its own: offers how far back they reach. */ trail?: boolean }) {
+export function TimeBar({ query, trail: trailed, live }: { /** Which markets: "asset=ETH" or "expiry=20261218". */ query: string; /** On a chart that draws earlier curves behind its own: offers how far back they reach. */ trail?: boolean; /** Whether live ticks are arriving on the socket; when false, shows Reconnecting instead of Live. */ live?: boolean }) {
   const { at, series, trail, view } = usePastState()
   useEffect(() => {
     let stale = false
@@ -38,7 +38,8 @@ export function TimeBar({ query, trail: trailed }: { /** Which markets: "asset=E
       <input type="range" aria-label="Time shown" aria-valuetext={at === null ? 'Live' : `${stamp.format(at * 1000)} UTC`} min={0} max={times.length} step={1}
         value={at === null ? times.length : times.indexOf(at)} onPointerDown={reach} onPointerMove={reach} onChange={event => { setPast({ at: times[Number(event.target.value)] ?? null }) }} />
       {shown}
-      <button type="button" aria-pressed={at === null} onClick={() => { setPast({ at: null }) }}>Live</button>
+      {at === null && live === false ? <span className="time-stale" role="status">Reconnecting</span>
+        : <button type="button" aria-pressed={at === null} onClick={() => { setPast({ at: null }) }}>Live</button>}
       {trailed && <span className="time-more"><span role="group" aria-label="Earlier curves shown">{TRAILS.map(([hours, text]) =>
         <button key={hours} type="button" aria-pressed={trail === hours} onClick={() => setPast({ trail: hours })}>{text}</button>)}</span></span>}
     </>}

@@ -3,8 +3,8 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { Coefficients } from '@/domain/distribution'
 import type { Candle } from '@/domain/history'
-import { change, costNow, holding, prepare, restLimit, SLIPPAGE, targetAtStrikes, volAtPrice, type BookOption, type HeldLeg, type Prepared, type Refusal, type Specs } from '@/domain/orders'
-import { densityLine, formatPrice, lean, middleSlope, movedShareAtOrAbove, peak as sharpened, plotOf, rangeEdges, tilt, priceCurve, reshape, type RangeBin, chanceEitherSide, chanceWithin, formatChance, middlePrice } from '@/domain/ranges'
+import { change, costNow, expectedPnl, holding, prepare, restLimit, SLIPPAGE, targetAtStrikes, volAtPrice, type BookOption, type HeldLeg, type Prepared, type Refusal, type Specs } from '@/domain/orders'
+import { densityLine, encodeCurve, formatPrice, lean, middleSlope, movedShareAtOrAbove, peak as sharpened, plotOf, rangeEdges, tilt, priceCurve, reshape, type RangeBin, chanceEitherSide, chanceWithin, formatChance, middlePrice } from '@/domain/ranges'
 
 import { Trade } from './Trade'
 
@@ -47,6 +47,11 @@ type Props = {
   /** What the person already holds on this asset and date, and the curve read back from it. Drawing away from that curve changes the position. */
   held?: HeldLeg[] | null
   base?: Coefficients | null
+  balance?: number
+  restingCount?: number
+  subaccountId?: number
+  sharePath?: string
+  settleDate?: string
   onTraded?: () => void
   /** The expiry's forward price and the years left to it. */
   forward?: number
@@ -62,7 +67,7 @@ export function DistributionChart(props: Props) {
   return <Chart {...props} {...held} onShaping={on => setHeld(on ? { ranges: props.ranges, shares: props.shares, now: props.now, band: props.band } : null)} />
 }
 
-function Chart({ note, hidden, depth, lead, past, trail, candles, ranges, shares, now, band, mine, onMine, book, specs, reprice, forward, years, held: holdings, base, onTraded, onShaping, children }: Props & { onShaping: (on: boolean) => void }) {
+function Chart({ note, hidden, depth, lead, past, trail, candles, ranges, shares, now, band, mine, onMine, book, specs, reprice, forward, years, held: holdings, base, balance, restingCount, subaccountId, sharePath, settleDate, onTraded, onShaping, children }: Props & { onShaping: (on: boolean) => void }) {
   const drag = useRef<{ x: number; y: number; width: number; moved: boolean; armed: boolean; timer?: ReturnType<typeof setTimeout>; from: Coefficients; median: number; grab: 'body' | 'left' | 'right'; at: number; /** The anchor the press landed on, if any. */ on?: 'body' | 'left' | 'right' | 'leftShoulder' | 'rightShoulder' } | null>(null)
   // A finger must rest on the chart for a moment before it shapes the curve, so a swipe still scrolls the page.
   const HOLD_MS = 180
@@ -126,6 +131,7 @@ function Chart({ note, hidden, depth, lead, past, trail, candles, ranges, shares
   const trails = useMemo(() => fixed ? (trail ?? []).flatMap(old => { const { line } = plotOf(old.ranges, old.shares, fixed); return line ? [{ line, age: old.age }] : [] }) : [], [trail, fixed])
   // The price under a mouse pointer, to read the chance of ending either side of it.
   const [probe, setProbe] = useState<number | null>(null)
+  const [hoveredAnchor, setHoveredAnchor] = useState<'left' | 'leftShoulder' | 'body' | 'rightShoulder' | 'right' | null>(null)
   // The candle under a mouse, which says its own numbers without being picked.
   const [over, setOver] = useState<number | null>(null)
   const own = useMemo(() => {
@@ -148,31 +154,53 @@ function Chart({ note, hidden, depth, lead, past, trail, candles, ranges, shares
   // How much the user puts behind their shape: the most they can lose.
   const [amount, setAmount] = useState('100')
   const [chosen, setMode] = useState<'take' | 'rest'>('take')
+  // Held true while Execute is signing in, waiting on a deposit or sending orders: pauses requotes and freezes the prepared legs.
+  const [engaged, setEngaged] = useState(false)
+  const [receipt, setReceipt] = useState<string | null>(null)
+  const [copied, setCopied] = useState(false)
+  const copiedTimer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  useEffect(() => () => clearTimeout(copiedTimer.current), [])
+  const shareCurve = () => {
+    if (!mine || !sharePath) return
+    const url = `${window.location.origin}${sharePath}&v=${encodeURIComponent(encodeCurve(mine))}`
+    window.history.replaceState(null, '', `${sharePath}&v=${encodeURIComponent(encodeCurve(mine))}`)
+    navigator.clipboard?.writeText(url).catch(() => {})
+    setCopied(true)
+    clearTimeout(copiedTimer.current)
+    copiedTimer.current = setTimeout(() => setCopied(false), 2_000)
+  }
+  const editMine = (next: Coefficients | null) => { setReceipt(null); onMine?.(next) }
+  const editAmount = (next: string) => { setReceipt(null); setAmount(next) }
+  const editMode = (next: 'take' | 'rest') => { setReceipt(null); setMode(next) }
   // A held position is changed by trading the difference now: selling part of it cannot wait on the book as a buy can.
   const changing = !!holdings?.length, mode = changing ? 'take' : chosen
   const holdKey = holdings?.map(leg => `${leg.option.name}:${leg.amount}`).join() ?? ''
   // The amount starts at what the position can lose as it stands, so leaving it alone asks for nothing more.
   const [sizedFor, setSizedFor] = useState('')
+  const [baseAmount, setBaseAmount] = useState<string | null>(null)
   if (sizedFor !== holdKey) {
     setSizedFor(holdKey)
     const stands = holdings?.length ? holding(holdings) : null
-    if (stands) setAmount(String(Math.max(1, Math.ceil(stands.maxLoss))))
+    const next = stands ? String(Math.max(1, Math.ceil(stands.maxLoss))) : null
+    setBaseAmount(next)
+    if (next) setAmount(next)
   }
-  // Until the curve is moved off the one read from the position, the panel shows the position as it stands.
-  const standing = changing && mine === (base ?? null) ? holding(holdings!) : null
+  // Until the curve or amount is moved off the position as it stands, the panel shows the standing position.
+  const standing = changing && mine === (base ?? null) && amount === baseAmount ? holding(holdings!) : null
   // The trade is a quote, held still while the book ticks under it: it is prepared again when the shape, the amount
   // or the mode changes, every ten seconds, or when the user asks. Live prices show beside the button, not in the orders.
   const [asked, setAsked] = useState(0)
-  // Left alone, the quote is prepared again every ten seconds, counted from the user's last change.
+  // Left alone, the quote is prepared again every ten seconds, counted from the user's last change. Paused while Execute is busy.
   const editing = mine != null
   useEffect(() => {
-    if (!editing) return
+    if (!editing || engaged) return
     const again = setInterval(() => setAsked(count => count + 1), 10_000)
     return () => clearInterval(again)
-  }, [editing, mine, amount, mode])
-  const key = mine && market && own?.shares && book && specs && now ? `${mine.join()}|${amount}|${mode}|${asked}|${holdKey}` : ''
+  }, [editing, engaged, mine, amount, mode])
+  const intentKey = `${mine?.join() ?? ''}|${amount}|${mode}|${holdKey}`
+  const key = mine && market && own?.shares && book && specs && now ? `${intentKey}|${asked}` : ''
   const [trade, setTrade] = useState<{ key: string; prepared: Prepared | Refusal; after: number[] | null } | null>(null)
-  if ((trade?.key ?? '') !== key && !(shaping && trade)) {
+  if ((trade?.key ?? '') !== key && !((shaping || engaged) && trade)) {
     if (!key || !mine || !market || !own?.shares || !book || !specs || !now) setTrade(null)
     else {
       const user = priceCurve(mine)
@@ -195,7 +223,7 @@ function Chart({ note, hidden, depth, lead, past, trail, candles, ranges, shares
   const NARROWEST = 1 / 3, WIDEST = 4
   const move = (from: Coefficients, times: number, spread: number) => {
     const now = fit && fit[1] > 0 ? from[1] / fit[1] : null
-    onMine?.(reshape(from, times, now ? Math.min(WIDEST / now, Math.max(NARROWEST / now, spread)) : spread))
+    editMine(reshape(from, times, now ? Math.min(WIDEST / now, Math.max(NARROWEST / now, spread)) : spread))
   }
   // The middle may stand a fifth as tall as the market's or five times as tall.
   const sharpen = (from: Coefficients, times: number) => {
@@ -206,7 +234,9 @@ function Chart({ note, hidden, depth, lead, past, trail, candles, ranges, shares
   // The frame grows to hold the user's curve whole, so its peak is never cut off at the top.
   const peak = Math.max(marketPeak, ...trails.flatMap(old => old.line.map(bucket => bucket.density)), ...bands.map(item => item.highest), ...(own ? own.line.map(bucket => bucket.density) : []))
   const span = high - low
-  const plotLeft = LEFT, plotWidth = width - LEFT - RIGHT, plotHeight = HEIGHT - TOP - BOTTOM
+  // Keep tall left-side curves clear of the floating time bar on wide screens.
+  const plotTop = !candles && lead && width >= 700 ? 54 : TOP
+  const plotLeft = LEFT, plotWidth = width - LEFT - RIGHT, plotHeight = HEIGHT - plotTop - BOTTOM
   const axis = HEIGHT - BOTTOM
   // Rounded so the server's markup and the browser's agree to the last digit.
   const round = (value: number) => Math.round(value * 100) / 100
@@ -284,7 +314,7 @@ function Chart({ note, hidden, depth, lead, past, trail, candles, ranges, shares
       next = pulled && tilt(pulled, grab.anchor, Math.max(.5, 1 + out * turn * .03))
       if (next && fit && next[1] < NARROWEST * fit[1] && next[1] < grab.from[1]) next = null
     }
-    if (next) onMine?.(next)
+    if (next) editMine(next)
     // The handle is drawn as long as it was pulled, within reason, so its end stays near the hand.
     const shown = Math.min(190, Math.max(48, long)) / long * (grab.inner ? -1 : 1)
     setPicked({ anchor: grab.anchor, dx: v[0] * shown, dy: v[1] * shown, tip: [sx, sy], inner: grab.inner })
@@ -339,11 +369,13 @@ function Chart({ note, hidden, depth, lead, past, trail, candles, ranges, shares
   const [dwell, setDwell] = useState(false)
   const resting = useRef<ReturnType<typeof setTimeout>>(undefined)
   if (drawn !== (!!mine && (drawn || !shaping))) setDrawn(!drawn)
-  const open = drawn || changing
+  const open = (drawn || changing) && !candles
   // Where the trade on show stops losing: marked on the chart, with the chance of ending on the winning side.
   const shown = standing ?? (mine && trade ? trade.prepared : null)
   const wins = shown && 'legs' in shown && market ? shown.regions : null
   const chance = wins?.length && market ? chanceWithin(wins, ranges, shares, market, own?.above) : undefined
+  const expected = useMemo(() => mine && shown && 'legs' in shown ? expectedPnl(shown.pnl, priceCurve(mine)) : undefined, [mine, shown])
+  const canReset = changing ? (mine !== base || amount !== baseAmount) : !!own
   return <div className="chart-layout" data-side={onMine ? 'true' : undefined} data-open={open ? 'true' : undefined} data-hidden={hidden ? 'true' : undefined}>
     <div className="chart-main">
     {lead && <div className="chart-lead">{lead}</div>}
@@ -364,26 +396,29 @@ function Chart({ note, hidden, depth, lead, past, trail, candles, ranges, shares
           const bounds = event.currentTarget.getBoundingClientRect()
           const at = clamp(low + ((event.clientX - bounds.left) / bounds.width * width - plotLeft) / plotWidth * span)
           const below = priceCurve(shape).cdf(at)
-          const grab = below < .2 ? 'left' as const : below > .8 ? 'right' as const : 'body' as const
+          const on = anchorNear(event)
+          const grab = on === 'body' ? 'body' as const : on === 'left' ? 'left' as const : on === 'right' ? 'right' as const
+            : below < .2 ? 'left' as const : below > .8 ? 'right' as const : 'body' as const
           if (touch) setProbe(null)
-          const start = { on: anchorNear(event), x: event.clientX, y: event.clientY, grab, at, width: event.currentTarget.getBoundingClientRect().width, moved: false, armed: !touch,
+          const start = { on, x: event.clientX, y: event.clientY, grab, at, width: event.currentTarget.getBoundingClientRect().width, moved: false, armed: !touch,
             timer: touch ? setTimeout(() => { start.armed = true; setHeld(true); navigator.vibrate?.(8) }, HOLD_MS) : undefined, from: shape, median: priceCurve(shape).quantile(.5) }
           drag.current = start
           event.currentTarget.setPointerCapture(event.pointerId)
         }}
-        onPointerLeave={() => { setProbe(null); setOver(null) }}
+        onPointerLeave={() => { setProbe(null); setOver(null); setHoveredAnchor(null) }}
         onPointerMove={event => {
           if (sticks) { if (event.currentTarget.hasPointerCapture(event.pointerId)) pick(event); if (event.pointerType !== 'touch') setOver(slotAt(event)); return }
           if (event.pointerType !== 'touch') {
             const bounds = event.currentTarget.getBoundingClientRect()
             setProbe(clamp(low + ((event.clientX - bounds.left) / bounds.width * width - plotLeft) / plotWidth * span))
+            if (!drag.current?.moved && !handling.current) setHoveredAnchor(anchorNear(event) ?? null)
           }
           if (fingers.current.has(event.pointerId)) fingers.current.set(event.pointerId, { x: event.clientX, y: event.clientY })
           if (pinch.current) {
             // Fingers side by side squeeze the width; one above the other stretch the middle taller or press it flat.
             const by = apart() / pinch.current.apart
             if (!pinch.current.upright) move(pinch.current.from, 1, by)
-            else onMine?.(sharpen(pinch.current.from, by))
+            else editMine(sharpen(pinch.current.from, by))
             return
           }
           const start = drag.current
@@ -406,7 +441,7 @@ function Chart({ note, hidden, depth, lead, past, trail, candles, ranges, shares
             // A shoulder pulled up or outward fills the shoulders and thins the far tails; down or inward, the middle
             // grows pointier and the far tails longer. The median and the two tail dots hold still.
             const outward = (event.clientX - start.x) * (start.on === 'leftShoulder' ? -1 : 1)
-            onMine?.(sharpen(start.from, Math.exp(-(outward + start.y - event.clientY) / 140)))
+            editMine(sharpen(start.from, Math.exp(-(outward + start.y - event.clientY) / 140)))
             return
           }
           const moved = (event.clientX - start.x) / start.width * width / plotWidth * span
@@ -422,15 +457,16 @@ function Chart({ note, hidden, depth, lead, past, trail, candles, ranges, shares
             const pulled = lean(start.from, grab, Math.max(.2, 1 + moved / start.at))
             const next = pulled && tilt(pulled, grab, Math.max(.5, 1 + toward))
             // Pressing a tail down narrows the curve, and it stops at the same narrowest width as every other gesture.
-            if (next && !(fit && next[1] < NARROWEST * fit[1] && next[1] < start.from[1])) onMine?.(next)
+            if (next && !(fit && next[1] < NARROWEST * fit[1] && next[1] < start.from[1])) editMine(next)
             return
           }
           // With Shift held, up and down sharpen or flatten the middle instead of narrowing or widening the whole shape.
-          if (event.shiftKey) { onMine?.(sharpen(start.from, Math.exp((start.y - event.clientY) / 140))); return }
+          if (event.shiftKey) { editMine(sharpen(start.from, Math.exp((start.y - event.clientY) / 140))); return }
           move(start.from, Math.max(.05, 1 + moved / start.median), Math.exp(Math.max(-2, Math.min(2, (event.clientY - start.y) / 140))))
         }}
         onPointerUp={event => { tap(); lift(event) }} onPointerCancel={lift} onLostPointerCapture={lift}
         onKeyDown={event => {
+          if (event.key === 'Escape' && picked) { setPicked(null); event.preventDefault(); return }
           // Metalog's keys while a shape is drawn: arrows move it, Shift or up and down change its spread.
           if (shape && onMine && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
             event.preventDefault()
@@ -458,15 +494,15 @@ function Chart({ note, hidden, depth, lead, past, trail, candles, ranges, shares
           // The slider sits in the top left corner of a wide chart: a price that far left is labelled just past its end.
           const clear = past ? 420 : 330, under = !!lead && width >= 660 && at < clear + 50
           return <g className="chart-now" pointerEvents="none">
-            <line x1={at} x2={at} y1={axis} y2={TOP} />
-            <text x={under ? clear : at} y={TOP - 8} textAnchor={under ? 'start' : anchor}>{past ? 'Then' : 'Now'} {formatPrice(now)}</text>
+            <line x1={at} x2={at} y1={axis} y2={plotTop} />
+            <text x={under ? clear : at} y={plotTop - 8} textAnchor={under ? 'start' : anchor}>{past ? 'Then' : 'Now'} {formatPrice(now)}</text>
           </g>
         })()}
         {trails.map(old => <path key={old.age} className="chart-trail" pointerEvents="none" strokeOpacity={round(.05 + .27 * (1 - old.age))} d={steps(old.line)} />)}
         {line && <path className="chart-crowd-curve" pointerEvents="none" d={steps(line)} />}
         {own && <path className="chart-mine-curve" pointerEvents="none" d={steps(own.line)} />}
-        {anchors && (['left', 'leftShoulder', 'body', 'rightShoulder', 'right'] as const).map(name => <circle key={name} className="chart-anchor" pointerEvents="none" cx={anchors[name].x} cy={anchors[name].y} r="5"
-          data-picked={picked?.anchor === name ? 'true' : undefined} />)}
+        {anchors && (['left', 'leftShoulder', 'body', 'rightShoulder', 'right'] as const).map(name => <circle key={name} className="chart-anchor" pointerEvents="none" cx={anchors[name].x} cy={anchors[name].y} r={hoveredAnchor === name ? 6.5 : 5}
+          data-picked={picked?.anchor === name ? 'true' : undefined} data-hot={hoveredAnchor === name ? 'true' : undefined} />)}
         {handle && <g className="chart-handle">
           <line x1={handle.ends[0][0]} y1={handle.ends[0][1]} x2={handle.ends[1][0]} y2={handle.ends[1][1]} pointerEvents="none" />
           {handle.ends.map(([cx, cy], index) => <g key={index} data-inner={index} onPointerDown={grabKnob}
@@ -500,8 +536,8 @@ function Chart({ note, hidden, depth, lead, past, trail, candles, ranges, shares
           {formatPrice(tick)}
         </text>)}
         {probe === null && open && wins?.flatMap(stretch => [stretch.from, stretch.to]).filter((price): price is number => price !== null && price > low && price < high)
-          .map(price => <line key={price} className="chart-even" pointerEvents="none" x1={x(price)} x2={x(price)} y1={axis} y2={TOP} />)}
-        {reading ? probe !== null && <line className="chart-probe" pointerEvents="none" x1={x(reading.at)} x2={x(reading.at)} y1={axis} y2={TOP} />
+          .map(price => <line key={price} className="chart-even" pointerEvents="none" x1={x(price)} x2={x(price)} y1={axis} y2={plotTop} />)}
+        {reading ? probe !== null && <line className="chart-probe" pointerEvents="none" x1={x(reading.at)} x2={x(reading.at)} y1={axis} y2={plotTop} />
           : <text x={plotLeft + plotWidth / 2} y={HEIGHT - 6} textAnchor="middle">Price at expiry (USD)</text>}
         </>}
       </svg>
@@ -516,6 +552,7 @@ function Chart({ note, hidden, depth, lead, past, trail, candles, ranges, shares
       {bands.length > 0 && <span className="distribution-band">Bid to ask</span>}
       {trade?.after && <span className="distribution-after">Market with your orders</span>}
       {own && <span className="distribution-mine">You</span>}
+      {open && wins && wins.length > 0 && <span className="distribution-even">Break-even</span>}
       {/* A tail with no curve to shape it has no bar, so its share is stated here instead of dropped. */}
       {ranges.filter(range => (range.lower === null || range.upper === null) && !bars.some(bar => bar.range === range))
         .map(range => <span key={range.tierId}>{describe(range)}</span>)}
@@ -527,9 +564,11 @@ function Chart({ note, hidden, depth, lead, past, trail, candles, ranges, shares
     {onMine && <div className="chart-side">
       <h2>{changing ? 'Change your position' : 'What do you think?'}</h2>
       <p className="hint">{past ?? (shape ? <><span className="touch-only">Hold and draw</span><span className="mouse-only">Draw</span> your curve on the chart</> : 'These prices are too uneven to draw a shape on.')}
-        {own && onMine && <button type="button" className="distribution-reset" onClick={() => onMine(null)}>Reset</button>}</p>
+        {canReset && <button type="button" className="distribution-reset" onClick={() => { editMine(null); if (baseAmount) setAmount(baseAmount) }}>Reset</button>}
+        {own && !past && sharePath && <button type="button" className="distribution-reset" onClick={shareCurve}>{copied ? 'Link copied' : 'Share'}</button>}</p>
       {/* The trade form waits for a drawn shape, or a position already held. */}
-      {shape && open && <Trade probe={probe} onProbe={setProbe} chance={chance} changing={changing} snapshot={changing ? Object.fromEntries(holdings!.map(leg => [leg.option.name, leg.amount])) : undefined} onTraded={onTraded} prepared={shown} live={live} onRequote={() => setAsked(asked + 1)} amount={amount} onAmount={setAmount} mode={mode} onMode={setMode}
+      {!open && receipt && <p className="trade-live" role="status">{receipt}</p>}
+      {shape && open && <Trade probe={probe} onProbe={setProbe} chance={chance} expected={expected} changing={changing} snapshot={changing ? Object.fromEntries(holdings!.map(leg => [leg.option.name, leg.amount])) : undefined} closeLegs={changing ? holdings!.map(leg => ({ instrument: leg.option.name, side: leg.amount > 0 ? 'sell' as const : 'buy' as const, amount: Math.abs(leg.amount), price: leg.option.mark })) : undefined} subaccountId={subaccountId} onTraded={onTraded} prepared={shown} live={live} onRequote={() => setAsked(asked + 1)} amount={amount} onAmount={editAmount} mode={mode} onMode={editMode} engaged={engaged} onEngaged={setEngaged} intentKey={intentKey} balance={balance} restingCount={restingCount} receipt={receipt} onReceipt={setReceipt} settleDate={settleDate}
       tick={specs?.tick ?? .01} x={x} width={width} left={LEFT} right={RIGHT} low={low} high={high} now={now} />}
     </div>}
     {/* After the side panel in the page's order, so a narrow screen shows the panel before the rest; wide, it sits under the chart. */}

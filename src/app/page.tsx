@@ -4,6 +4,7 @@ import { CoverGhost, MarketGhost } from '@/components/Ghosts'
 import { Market } from '@/components/Market'
 import { listAssets, readAsset, readTickers } from '@/lib/derive'
 import type { Metadata } from 'next'
+import { decodeCurve, encodeCurve } from '@/domain/ranges'
 import { chooseExpiry, serverNow } from '@/lib/derive-wire'
 
 const message = (error: unknown) => error instanceof Error ? error.message : 'Derive could not be read.'
@@ -32,12 +33,13 @@ async function load(wanted: { asset?: string; expiry?: string }) {
 }
 
 /** A market's link previews as that market's own picture; the cover and an asset's dates keep the site's. */
-export async function generateMetadata({ searchParams }: { searchParams: Promise<{ asset?: string; expiry?: string }> }): Promise<Metadata> {
-  const { asset, expiry } = await searchParams
+export async function generateMetadata({ searchParams }: { searchParams: Promise<{ asset?: string; expiry?: string; v?: string }> }): Promise<Metadata> {
+  const { asset, expiry, v } = await searchParams
   if (!asset || !/^[A-Z0-9]{1,12}$/.test(asset) || expiry === 'all') return {}
   const date = expiry && /^\d{8}$/.test(expiry) ? `&expiry=${expiry}` : ''
+  const shared = decodeCurve(v), view = shared ? `&v=${encodeURIComponent(encodeCurve(shared))}` : ''
   // The hour is part of the address, so a link shared later is drawn again and not served from a preview kept since.
-  const image = { url: `/api/og?asset=${asset}${date}&h=${Math.floor(Date.now() / 3_600_000)}`, width: 1200, height: 630, alt: `Where option prices say ${asset} will be` }
+  const image = { url: `/api/og?asset=${asset}${date}${view}&h=${Math.floor(Date.now() / 3_600_000)}`, width: 1200, height: 630, alt: `Where option prices say ${asset} will be` }
   const title = `Where will ${asset} be? Opine`
   return { title, openGraph: { title, siteName: 'Opine', type: 'website', images: [image] }, twitter: { card: 'summary_large_image', images: [image] } }
 }

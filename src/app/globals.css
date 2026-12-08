@@ -112,9 +112,10 @@ svg.chart:has(.candle) { cursor: pointer; }
 /* The market's curve at earlier hours: thinner, and fainter the older. */
 .chart-trail { stroke: var(--cta); stroke-width: 1.4; fill: none; }
 /* Where the curve is held by, and the handle through the one picked. */
-.chart-anchor { fill: var(--surface); stroke: var(--blue); stroke-width: 2; opacity: .55; transition: opacity .2s ease; }
-.chart:hover .chart-anchor, .chart-anchor[data-picked] { opacity: 1; }
+.chart-anchor { fill: var(--surface); stroke: var(--blue); stroke-width: 2; opacity: .55; transition: opacity .2s ease, r .15s ease; }
+.chart:hover .chart-anchor, .chart-anchor[data-picked], .chart-anchor[data-hot] { opacity: 1; }
 .chart-anchor[data-picked] { fill: var(--blue); }
+.chart-anchor[data-hot]:not([data-picked]) { fill: color-mix(in srgb, var(--blue) 22%, var(--surface)); }
 .chart-handle line { stroke: var(--blue); stroke-width: 1.4; }
 .chart-knob { fill: var(--blue); }
 .chart-knob-reach { fill: transparent; cursor: move; touch-action: none; }
@@ -158,6 +159,10 @@ svg.chart:has(.candle) { cursor: pointer; }
 /* It reads as a sentence, "Take $100 now": the first word is a menu and the amount is a field, a word space apart. */
 .trade-setup { align-items: baseline; gap: 10px .45em; font-size: 18px; }
 .trade-setup .hint { font-size: 14px; }
+.trade-balance { font-size: 13px !important; }
+.trade-balance b { color: var(--ink); font-weight: 650; font-variant-numeric: tabular-nums; }
+.trade-warn { margin: 0 0 10px; font-size: 13px; color: var(--lose); }
+.trade-orders small.trade-behind { color: var(--muted); }
 .chart-side h2 { font: 600 24px/1.2 var(--serif); letter-spacing: -.01em; margin: 0 0 2px; }
 .chart-side > .hint { margin: 0 0 16px; }
 /* The stake is a plain field on the page: no box, no fill, one firm line under it. */
@@ -235,6 +240,8 @@ svg.chart:has(.candle) { cursor: pointer; }
 .distribution-trail::before { content: ''; width: 20px; border-top: 1.4px solid color-mix(in srgb, var(--cta) 30%, transparent); }
 .distribution-after { display: inline-flex; align-items: center; gap: 6px; }
 .distribution-after::before { content: ''; width: 20px; border-top: 2px dashed var(--blue); }
+.distribution-even { display: inline-flex; align-items: center; gap: 6px; }
+.distribution-even::before { content: ''; width: 20px; border-top: 1.5px dashed var(--win); }
 .chart-after { fill: none; stroke: var(--blue); stroke-width: 1.6; stroke-dasharray: 5 3; }
 .distribution-tail::before { content: ''; width: 14px; height: 10px; border: 1px dashed #c9773c; }
 .distribution-crowd::before { content: ''; width: 14px; height: 10px; background: radial-gradient(circle, var(--accent) 1.4px, transparent 1.8px) 0 0 / 5px 5px; }
@@ -346,10 +353,11 @@ body:has(.cover) main { padding-top: 0; }
 .positions tr:has(+ .positions-quoted) td { border-bottom: 0; }
 .positions .positions-quoted td { display: table-cell; padding-top: 0; text-align: right; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-@media (max-width: 640px) { .positions :is(th, td):nth-child(3), .positions :is(th, td):nth-child(4) { display: none; } }
+@media (max-width: 640px) { .positions-legs :is(th, td):nth-child(3), .positions-legs :is(th, td):nth-child(4) { display: none; } }
 .positions-funds td:first-child { color: var(--muted); }
 .positions-funds .positions-confirm { flex-wrap: wrap; justify-content: flex-end; align-items: center; }
 .positions-funds small { flex-basis: 100%; color: var(--muted); }
+.positions-funds td:nth-child(2) small { display: block; font-size: 12px; }
 .positions-out { font: 600 18px/1 var(--serif); }
 .positions-out input { font: inherit; color: inherit; width: 7ch; background: none; border: 0; border-bottom: 1px solid var(--ink); padding: 2px 0; }
 .positions-confirm .cta { padding: 7px 16px; }
@@ -367,6 +375,7 @@ body:has(.cover) main { padding-top: 0; }
 .time-bar button, .hint > button { padding: 0; border: 0; background: none; cursor: pointer; font: inherit; color: var(--muted); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
 .time-bar button[aria-pressed="true"] { color: var(--accent); font-weight: 650; text-decoration: none; cursor: default; }
 .time-bar button[aria-pressed="true"]::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: var(--accent); vertical-align: 1px; }
+.time-stale { color: var(--muted); font-style: italic; }
 /* Under the slider: how far back the earlier curves reach. */
 .time-bar { flex-wrap: wrap; row-gap: 2px; }
 .time-more, .time-more > span { display: flex; align-items: center; gap: 10px; }

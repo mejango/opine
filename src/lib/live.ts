@@ -6,11 +6,11 @@ import { DERIVE_WS, tickerChannel, type Tickers } from './derive-wire'
 /** The server's first read of some tickers, then kept current by Derive's socket. `live` is true while it is being heard. */
 export function useLiveTickers(first: Tickers | undefined): { tickers: Tickers | undefined; live: boolean } {
   const [tickers, setTickers] = useState(first)
-  const [live, setLive] = useState(false)
+  const [live, setLive] = useState(true)
   useEffect(() => {
     if (!first) return
     const latest = { ...first }
-    let socket: WebSocket | undefined, retry: ReturnType<typeof setTimeout> | undefined, changed = false, stopped = false, heardAt = 0
+    let socket: WebSocket | undefined, retry: ReturnType<typeof setTimeout> | undefined, changed = false, stopped = false, heardAt = Date.now()
     const connect = () => {
       socket = new WebSocket(DERIVE_WS)
       socket.onopen = () => socket?.send(JSON.stringify({ method: 'subscribe', params: { channels: Object.keys(first).map(tickerChannel) }, id: 1 }))

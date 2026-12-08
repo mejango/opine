@@ -78,6 +78,22 @@ export function priceCurve(fit: Coefficients): PriceCurve {
   }
 }
 
+/** Compact URL representation of a curve's metalog coefficients (trailing zeros omitted). */
+export function encodeCurve(fit: Coefficients): string {
+  const rounded = fit.map(value => Number(value.toFixed(5)))
+  while (rounded.length > 2 && rounded[rounded.length - 1] === 0) rounded.pop()
+  return rounded.join(',')
+}
+
+/** Parses a curve encoded by `encodeCurve`, returning null for any missing, malformed or invalid curve. */
+export function decodeCurve(text: string | null | undefined): Coefficients | null {
+  if (!text || text.length > 120) return null
+  const parts = text.split(',')
+  if (parts.length < 2 || parts.length > 6) return null
+  const values = parts.map(part => /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(part) ? Number(part) : NaN)
+  try { return validateCoefficients(values) } catch { return null }
+}
+
 /** A curve moved and stretched: every price multiplied by `times`, and the spread around the median scaled by `spread`. */
 export function reshape(fit: Coefficients, times: number, spread: number): Coefficients {
   return fit.map((value, index) => index === 0 ? value + Math.log(times) : value * spread) as unknown as Coefficients

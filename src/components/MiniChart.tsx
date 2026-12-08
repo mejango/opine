@@ -1,13 +1,13 @@
 'use client'
 
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { chanceEitherSide, formatPrice, plotOf, type RangeBin } from '@/domain/ranges'
 
 const WIDTH = 320, HEIGHT = 150, TOP = 18, AXIS = 126
 
 /** The market's shape at a glance: the big chart's bars and curve, small. Under the pointer it reads the chance of ending either side of that price. */
 export function MiniChart({ id, ranges, shares, now, priced, frame }: { id: string; ranges: readonly RangeBin[]; shares: readonly number[]; now?: number; /** Print the price now above its line. */ priced?: boolean; /** A price axis shared with the charts beside it. */ frame?: { low: number; high: number } }) {
-  const { low, high, bars, line, curve, marketPeak } = plotOf(ranges, shares, frame)
+  const { low, high, bars, line, curve, marketPeak } = useMemo(() => plotOf(ranges, shares, frame), [ranges, shares, frame])
   const [probe, setProbe] = useState<number | null>(null)
   const sides = probe !== null && curve ? chanceEitherSide(ranges, shares, curve, probe) : null
   const x = (value: number) => Math.round((value - low) / (high - low) * WIDTH * 10) / 10

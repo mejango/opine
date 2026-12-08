@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import type { Coefficients } from '@/domain/distribution'
 import { impliedDistribution, sharesWithBids } from '@/domain/implied'
 import { sharesFromHeld, type HeldLeg, type Specs } from '@/domain/orders'
-import { fitShares, formatPrice, rangeEdges } from '@/domain/ranges'
+import { decodeCurve, fitShares, formatPrice, rangeEdges } from '@/domain/ranges'
 import type { Position } from '@/lib/account'
 import { client, current, restore, watch } from '@/lib/session'
 import { TRADING, depth, fullDay, parseChain, until, type Expiry, type Tickers } from '@/lib/derive-wire'
@@ -32,11 +32,12 @@ export function Market({ assets, asset, expiries, expiry, tickers: first, specs,
   /** Shown under the chart's notes: the asset's other dates. */
   children?: ReactNode
 }) {
-  const { tickers } = useLiveTickers(first)
+  const { tickers, live: connected } = useLiveTickers(first)
+  const searchParams = useSearchParams()
   // Hide changes only the address, so nothing is read again: the chart folds away and the dates stay. A date's card brings it back.
-  const hidden = useSearchParams().get('expiry') === 'all'
-  // The user's own shape. The order engine will read it from here.
-  const [mine, setMine] = useState<Coefficients | null>(null)
+  const hidden = searchParams.get('expiry') === 'all'
+  // The user's own shape, seeded from a shared link (`?v=...`) when present.
+  const [mine, setMine] = useState<Coefficients | null>(() => decodeCurve(searchParams.get('v')))
 
   // The first read chooses which strikes the chart spans; live reads keep them, so the axis does not jump.
   const edges = useMemo(() => {
@@ -70,20 +71,29 @@ export function Market({ assets, asset, expiries, expiry, tickers: first, specs,
   const live = read?.implied, spot = read?.chain?.spot
   const candles = useMemo(() => saved && { saved, live: live ? candleFrom(0, spot ?? 0, live.ranges, live.shares) : null }, [saved, live, spot])
 
-  // What this wallet already holds on this asset and date, when this browser is connected. It never prompts.
+  // What this wallet already holds on this asset and date, plus its Derive free margin for this market group, when connected. It never prompts.
   const [positions, setPositions] = useState<Position[]>([])
+  const [subaccountId, setSubaccountId] = useState<number | undefined>(undefined)
+  const [restingCount, setRestingCount] = useState(0)
+  const [balance, setBalance] = useState<number | undefined>(undefined)
   const date = expiry?.date
   const reload = useCallback(async () => {
     try {
       const session = current() ?? await restore()
-      if (!session || !date) return setPositions([])
+      if (!session || !date) { setPositions([]); setSubaccountId(undefined); setRestingCount(0); setBalance(undefined); return }
       const all = await session.lib.holdings(await client(session), session.signer.address)
-      setPositions(all.flatMap(account => account.positions).filter(leg => leg.instrument.startsWith(`${asset}-${date}-`)))
+      const matchingAccount = all.find(account => account.positions.some(leg => leg.instrument.startsWith(`${asset}-${date}-`)))
+      setPositions(matchingAccount ? matchingAccount.positions.filter(leg => leg.instrument.startsWith(`${asset}-${date}-`)) : [])
+      setSubaccountId(matchingAccount?.subaccountId)
+      setRestingCount(all.flatMap(account => account.orders).filter(order => order.instrument.startsWith(`${asset}-${date}-`)).length)
+      const matching = all.filter(account => account.assets.includes(asset))
+      setBalance(matching.length ? Math.max(...matching.map(account => account.available)) : 0)
     } catch { /* not connected, or Derive did not answer: the page works without it */ }
   }, [asset, date])
   useEffect(() => {
     if (!TRADING) return
-    const first = setTimeout(reload, 0), again = setInterval(reload, 30_000), unwatch = watch(() => setPositions([]))
+    const first = setTimeout(reload, 0), again = setInterval(reload, 30_000)
+    const unwatch = watch(() => { setPositions([]); setSubaccountId(undefined); setRestingCount(0); setBalance(undefined) })
     return () => { clearTimeout(first); clearInterval(again); unwatch() }
   }, [reload])
   const quotes = read?.chain?.quotes
@@ -98,30 +108,32 @@ export function Market({ assets, asset, expiries, expiry, tickers: first, specs,
   const [basedOn, setBasedOn] = useState('')
   const [base, setBase] = useState<Coefficients | null>(null)
   if (basedOn !== heldKey && read?.implied) {
+    const firstLoad = basedOn === ''
     setBasedOn(heldKey)
     const view = held && sharesFromHeld(read.implied.ranges, read.implied.shares, held)
     const next = view ? fitShares(read.implied.ranges, view, Infinity) : null
     setBase(next)
-    setMine(next)
+    // Preserve a curve opened from a shared link (`?v=...`) on initial position load; otherwise sync to the position.
+    if (!firstLoad || !mine) setMine(next)
   }
 
   return <>
     <h1>
       Where will{' '}
-      <Pick label="Asset" value={asset} options={assets.map(item => ({ value: item, text: item, href: `/?asset=${item}` }))} />
+      <Pick label="Asset" value={asset} options={assets.map(item => ({ value: item, text: item, href: expiry && !hidden ? `/?asset=${item}&expiry=${expiry.date}` : `/?asset=${item}` }))} />
       {expiry && !hidden && <>{' '}be in{' '}
         <Pick label="Date" value={expiry.date} options={expiries.map(item => ({ value: item.date, text: until(item.at, now), note: fullDay.format(item.at * 1000), href: `/?asset=${asset}&expiry=${item.date}` }))} />
       </>}{expiry && !hidden ? '?' : ' be?'}
       {expiry && !hidden && <button type="button" className="hide-chart" onClick={() => window.history.pushState(null, '', `/?asset=${asset}&expiry=all`)}>Hide</button>}
     </h1>
-    {!(read?.implied && expiry) && <TimeBar query={`asset=${asset}`} />}
+    {!(read?.implied && expiry) && <TimeBar query={`asset=${asset}`} live={connected} />}
     {problem && <p className="error" role="alert">{problem}</p>}
     {read?.implied && expiry && <section className="market">
       {/* A shape resting mostly on Derive's model, not on orders, is said up front; the rest waits in the details. */}
       {!hidden && read.implied.quoted * 2 < read.implied.strikes && <p className="facts"><strong>Thin book: {read.implied.quoted} of {read.implied.strikes} strikes have both a bid and an ask.</strong></p>}
-      <DistributionChart lead={<TimeBar query={`asset=${asset}`} trail />} trail={old === 'absent' ? undefined : trail} hidden={hidden} note={`Settles on ${fullDay.format(expiry.at * 1000)}, ${clock.format(expiry.at * 1000).slice(0, 5)} UTC.`} depth={first && `${depth(first).open} open interest, ${depth(first).traded} traded today`} past={candles ? <button type="button" onClick={() => setPast({ view: 'curve' })}>Return to curve mode</button> : old ? old === 'absent' ? 'No odds were saved that far back.' : 'These are past odds. Go back to live to draw.' : undefined}
+      <DistributionChart lead={<TimeBar query={`asset=${asset}`} trail={!hidden} live={connected} />} trail={old === 'absent' ? undefined : trail} hidden={hidden} note={`Settles on ${fullDay.format(expiry.at * 1000)}, ${clock.format(expiry.at * 1000).slice(0, 5)} UTC.`} depth={first && `${depth(first).open} open interest, ${depth(first).traded} traded today`} past={candles ? <button type="button" onClick={() => setPast({ view: 'curve' })}>Return to curve mode</button> : old ? old === 'absent' ? 'No odds were saved that far back.' : 'These are past odds. Go back to live to draw.' : undefined}
         candles={candles ? { ...candles, at, onAt: next => setPast({ at: next }) } : undefined}
-        ranges={then?.ranges ?? read.implied.ranges} shares={then?.shares ?? read.implied.shares} now={then ? then.now : read.chain.spot || undefined} band={old ? undefined : read.band} mine={old ? null : mine} onMine={next => setMine(next ?? base)} held={old ? null : held} base={base} onTraded={() => setTimeout(reload, 3_000)} book={read.chain.quotes} specs={specs} reprice={read.reprice} forward={read.chain.forward} years={read.chain.years}>
+        ranges={then?.ranges ?? read.implied.ranges} shares={then?.shares ?? read.implied.shares} now={then ? then.now : read.chain.spot || undefined} band={old ? undefined : read.band} mine={old ? null : mine} onMine={next => setMine(next ?? base)} held={old ? null : held} base={base} balance={balance} restingCount={restingCount} subaccountId={subaccountId} sharePath={`/?asset=${asset}&expiry=${expiry.date}`} settleDate={fullDay.format(expiry.at * 1000)} onTraded={() => setTimeout(reload, 3_000)} book={read.chain.quotes} specs={specs} reprice={read.reprice} forward={read.chain.forward} years={read.chain.years}>
       {children}
       <details className="method">
         <summary>How it works</summary>

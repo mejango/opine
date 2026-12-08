@@ -1,6 +1,7 @@
 import { DeriveClient, OffchainScope, ProtocolScopeCode, loginParams, resolveNetwork } from '@derivexyz/derive-ts'
 import { encodeSetSessionKeyActionData, encodeWithdrawal } from '@derivexyz/derive-ts/codecs'
 import { Wallet, keccak256 } from 'ethers'
+import { SLIPPAGE } from '@/domain/orders'
 import { NETWORK } from './derive-wire'
 
 /**
@@ -80,15 +81,25 @@ async function managerFor(client: DeriveClient, asset: string): Promise<Manager>
   return manager
 }
 
-export type Account = { subaccountId: number; usdc: number }
-/** The owner's account for this asset's market group, with its USDC, or null when they have none there yet. */
+/** Free USDC available for new trades or withdrawal: raw USDC collateral capped by Derive's reported remaining initial margin. */
+export function freeMargin(usdc: number, initialMargin?: string): number {
+  const margin = initialMargin !== undefined ? Number(initialMargin) : NaN
+  return Number.isFinite(margin) ? Math.max(0, Math.min(usdc, margin)) : usdc
+}
+
+export type Account = { subaccountId: number; usdc: number; available: number }
+/** The owner's account for this asset's market group, with its USDC and free margin (the best-funded one when there are several), or null when they have none there yet. */
 export async function accountFor(client: DeriveClient, owner: string, asset: string): Promise<Account | null> {
   const [manager, { subaccount_ids: ids }] = await Promise.all([managerFor(client, asset), call<{ subaccount_ids: number[] }>(client, 'private/get_subaccounts', { wallet: owner })])
+  let best: Account | null = null
   for (const subaccountId of ids) {
-    const account = await call<{ manager_id?: number; collaterals?: { asset_name: string; amount: string }[] }>(client, 'private/get_subaccount', { subaccount_id: subaccountId })
-    if (account.manager_id === manager.manager_id) return { subaccountId, usdc: Number(account.collaterals?.find(item => item.asset_name === 'USDC')?.amount ?? 0) }
+    const account = await call<{ manager_id?: number; initial_margin?: string; collaterals?: { asset_name: string; amount: string }[] }>(client, 'private/get_subaccount', { subaccount_id: subaccountId })
+    if (account.manager_id !== manager.manager_id) continue
+    const usdc = Number(account.collaterals?.find(item => item.asset_name === 'USDC')?.amount ?? 0)
+    const available = freeMargin(usdc, account.initial_margin)
+    if (!best || available > best.available || (available === best.available && usdc > best.usdc)) best = { subaccountId, usdc, available }
   }
-  return null
+  return best
 }
 
 // On mainnet the only token ever sent is Ethereum's own USDC, whatever any answer says.
@@ -223,29 +234,34 @@ export type OrderLeg = { instrument: string; side: 'buy' | 'sell'; amount: numbe
 const text = (value: number) => value.toLocaleString('en-US', { useGrouping: false, maximumFractionDigits: 8 })
 
 /** `most` is the most this can cost once filled (the least it pays, when negative): the cost plus the fee allowance that is signed. */
-export type Quote = { rfqId: string; cost: number; fee: number; most: number; quote: object; maxFee: string }
+export type Quote = { rfqId: string; cost: number; fee: number; most: number; quote: object; maxFee: string; /** Public orderbook cost reported alongside the quote, when available. */ orderbookCost?: number }
 
 /**
- * Asks market makers to price every leg as one package, and waits a short while for the best answer. `cost` is what
- * the package costs (negative when it pays you), before `fee`. Null when nobody quoted in time. An unanswered or
+ * Asks market makers to price every leg as one package, lets quotes compete briefly (`competeMs`), and returns the best live answer.
+ * `cost` is what the package costs (negative when it pays you), before `fee`. Null when nobody quoted in time. An unanswered or
  * unwanted request should be withdrawn with `withdraw`. `extra` is Opine's fee on the whole package, in dollars: a close has none.
  */
-export async function ask(client: DeriveClient, subaccountId: number, legs: readonly OrderLeg[], ceiling?: number, extra = 0, waitMs = 12_000): Promise<Quote | { refused: string } | null> {
+export async function ask(client: DeriveClient, subaccountId: number, legs: readonly OrderLeg[], ceiling?: number, extra = 0, waitMs = 12_000, competeMs = 1_500, pollMs = 1_000): Promise<Quote | { refused: string } | null> {
   const asked = legs.map(leg => ({ instrument_name: leg.instrument, amount: text(leg.amount), direction: leg.side })), ours = extraFee(extra)
   // Sent as Derive's own messages, not through the SDK's `sendRfq` and `getBestQuote`, which have no place for the referral code or Opine's fee.
   const rfq = await call<{ rfq_id: string }>(client, 'private/send_rfq', { subaccount_id: subaccountId, label: 'opine', referral_code: REFERRAL, extra_fee: ours, max_total_cost: ceiling?.toFixed(2), legs: asked })
-  for (const until = Date.now() + waitMs; Date.now() < until; await new Promise(resolve => setTimeout(resolve, 1_000))) {
+  let latest: Quote | null = null, firstAt = 0
+  for (const until = Date.now() + waitMs; Date.now() < until; await new Promise(resolve => setTimeout(resolve, pollMs))) {
     const best = await call<Awaited<ReturnType<DeriveClient['rfq']['getBestQuote']>>>(client, 'private/rfq_get_best_quote', { subaccount_id: subaccountId, rfq_id: rfq.rfq_id, direction: 'buy', legs: asked, extra_fee: ours })
-    if (!best.best_quote) continue
+    if (!best.best_quote) { latest = null; continue }
     if (!best.is_valid) { await withdraw(client, subaccountId, rfq.rfq_id); return { refused: reasonText(best.invalid_reason) } }
     const cost = Number(best.estimated_total_cost), fee = Number(best.estimated_fee)
-    if (ceiling !== undefined && !(cost + fee <= ceiling)) continue
+    if (ceiling !== undefined && !(cost + fee <= ceiling)) { latest = null; continue }
     // The fee the signature allows is held inside the ceiling too: Derive's suggested allowance is looser than its estimate.
     // Without a ceiling (a close) it is held to half again the estimate, so the amount shown is a floor, not a guess.
     // Opine's fee is added to the allowance in case Derive's suggestion leaves it out; the ceiling holds either way.
     const allowed = Math.floor(Math.min(Number(best.suggested_max_fee) + (ours ? extra : 0), ceiling === undefined ? fee * 1.5 : ceiling - cost) * 1e6) / 1e6
-    return { rfqId: rfq.rfq_id, cost, fee, most: cost + allowed, quote: best.best_quote, maxFee: allowed.toFixed(6) }
+    const book = best.orderbook_total_cost != null ? Number(best.orderbook_total_cost) : NaN
+    latest = { rfqId: rfq.rfq_id, cost, fee, most: cost + allowed, quote: best.best_quote, maxFee: allowed.toFixed(6), orderbookCost: Number.isFinite(book) ? book : undefined }
+    firstAt ||= Date.now()
+    if (Date.now() - firstAt >= competeMs) return latest
   }
+  if (latest) return latest
   await withdraw(client, subaccountId, rfq.rfq_id)
   return null
 }
@@ -262,11 +278,61 @@ export async function fill(client: DeriveClient, subaccountId: number, quote: Qu
   return Number.isFinite(charged) ? charged + ours : quote.fee
 }
 
-/** Take: every leg in one request, filled whole or not at all, for no more than `ceiling` in total. */
-export async function take(client: DeriveClient, subaccountId: number, legs: readonly OrderLeg[], ceiling: number, extra = 0): Promise<{ filled: true; cost: number; fee: number } | { filled: false; why: string }> {
-  const quote = await ask(client, subaccountId, legs, ceiling, extra)
-  if (!quote) return { filled: false, why: 'No market maker quoted this within your limit.' }
-  if ('refused' in quote) return { filled: false, why: quote.refused }
+/** Book IOC fallback is safe only when partial fills cannot leave an uncovered short leg: single-leg trades or buy-only sets. */
+export const canTakeBook = (legs: readonly OrderLeg[]) => legs.length === 1 || legs.every(leg => leg.side === 'buy')
+
+async function takeBook(client: DeriveClient, subaccountId: number, legs: readonly OrderLeg[], ceiling: number, tick: number): Promise<{ filled: true; cost: number; fee: number; partial?: boolean } | { filled: false; why: string }> {
+  const decimals = Math.max(0, Math.ceil(-Math.log10(tick)))
+  const label = `opine-${Date.now().toString(36)}`
+  // Bound each leg inside the 2% slippage room, never crossing the total ceiling on buy-only sets.
+  const limits = legs.map(leg => leg.side === 'buy'
+    ? Math.max(leg.price, Math.floor((leg.price * (1 + SLIPPAGE)) / tick + 1e-9) * tick)
+    : Math.max(tick, Math.ceil((leg.price * (1 - SLIPPAGE)) / tick - 1e-9) * tick))
+  if (legs.every(leg => leg.side === 'buy')) {
+    const gross = legs.reduce((sum, leg, index) => sum + leg.amount * limits[index], 0)
+    if (gross > ceiling && gross > 0) {
+      const ratio = ceiling / gross
+      for (let index = 0; index < limits.length; index++) limits[index] = Math.max(tick, Math.floor((limits[index] * ratio) / tick + 1e-9) * tick)
+    }
+  }
+  let cost = 0, fee = 0, filledLegs = 0, partial = false
+  for (let index = 0; index < legs.length; index++) {
+    const leg = legs[index]
+    const placed = await client.orders.place({
+      subaccountId, instrumentName: leg.instrument, direction: leg.side, amount: text(leg.amount),
+      limitPrice: limits[index].toFixed(decimals), orderType: 'limit', timeInForce: 'ioc', label, referralCode: REFERRAL, extraFee: extraFee(leg.extra),
+    })
+    const got = Number(placed.order.filled_amount) || 0, avg = Number(placed.order.average_price) || 0
+    const orderFee = Number(placed.order.order_fee) || 0, ours = Number(placed.order.extra_fee) || 0
+    if (got > 0) {
+      filledLegs++
+      cost += (leg.side === 'buy' ? 1 : -1) * got * avg
+      fee += orderFee + ours
+      if (got + 1e-9 < leg.amount) partial = true
+    } else if (filledLegs > 0) partial = true
+  }
+  if (!filledLegs) return { filled: false, why: 'No liquidity matched within your limit.' }
+  return { filled: true, cost, fee, partial: partial || filledLegs < legs.length }
+}
+
+/**
+ * Take: prefers an atomic market-maker quote inside `ceiling`. When the trade is single-leg or buy-only (so partial
+ * fills cannot leave an uncovered short leg) and either the book is cheaper or no market maker answers, fills directly
+ * on the book with IOC limit orders inside the same ceiling.
+ */
+export async function take(client: DeriveClient, subaccountId: number, legs: readonly OrderLeg[], ceiling: number, extra = 0, tick?: number, timing?: { waitMs?: number; competeMs?: number; pollMs?: number }): Promise<{ filled: true; cost: number; fee: number; partial?: boolean } | { filled: false; why: string }> {
+  const safeBook = !!tick && tick > 0 && canTakeBook(legs)
+  const quote = await ask(client, subaccountId, legs, ceiling, extra, timing?.waitMs ?? (safeBook ? 6_000 : 12_000), timing?.competeMs, timing?.pollMs)
+  if (quote && 'refused' in quote) return { filled: false, why: quote.refused }
+  // Never fall back after calling `fill` (which could risk double-filling); decide before executing.
+  if (!quote) {
+    if (safeBook) return takeBook(client, subaccountId, legs, ceiling, tick!)
+    return { filled: false, why: 'No market maker quoted this within your limit.' }
+  }
+  if (safeBook && quote.orderbookCost !== undefined && quote.orderbookCost < quote.cost - 1e-6) {
+    await withdraw(client, subaccountId, quote.rfqId)
+    return takeBook(client, subaccountId, legs, ceiling, tick!)
+  }
   return { filled: true, cost: quote.cost, fee: await fill(client, subaccountId, quote) }
 }
 
@@ -297,13 +363,14 @@ export function settles(instrument: string): number {
 const OPTION = /^\w+-\d{8}-[\d_]+-[CP]$/
 export type Position = { instrument: string; amount: number; paid: number; mark: number; value: number; profit: number }
 export type Resting = { id: string; instrument: string; side: 'buy' | 'sell'; amount: number; filled: number; price: number }
-/** One account: the assets its money can trade, the money, and what it holds. */
-export type Holding = { subaccountId: number; assets: string[]; usdc: number; positions: Position[]; orders: Resting[] }
+/** One account: the assets its money can trade, the money, free margin, and what it holds. */
+export type Holding = { subaccountId: number; assets: string[]; usdc: number; available: number; positions: Position[]; orders: Resting[] }
 
 /** Everything the owner holds on Derive: per account that has anything, its USDC, its option positions and its orders waiting on the book. */
 export async function holdings(client: DeriveClient, owner: string): Promise<Holding[]> {
   type Wire = {
     manager_id?: number
+    initial_margin?: string
     collaterals?: { asset_name: string; amount: string }[]
     positions?: { instrument_type: string; instrument_name: string; amount: string; average_price: string; mark_price: string; mark_value: string; unrealized_pnl: string }[]
     open_orders?: { order_id: string; instrument_name: string; direction: 'buy' | 'sell'; amount: string; filled_amount: string; limit_price: string }[]
@@ -311,9 +378,10 @@ export async function holdings(client: DeriveClient, owner: string): Promise<Hol
   const [groups, { subaccount_ids: ids }] = await Promise.all([managers(client), call<{ subaccount_ids: number[] }>(client, 'private/get_subaccounts', { wallet: owner })])
   return (await Promise.all(ids.map(async subaccountId => {
     const account = await call<Wire>(client, 'private/get_subaccount', { subaccount_id: subaccountId })
+    const usdc = Number(account.collaterals?.find(item => item.asset_name === 'USDC')?.amount ?? 0)
     return {
       subaccountId, assets: optionsOf(groups.find(item => item.manager_id === account.manager_id) ?? { manager_id: -1, instruments: [], collaterals: [] }),
-      usdc: Number(account.collaterals?.find(item => item.asset_name === 'USDC')?.amount ?? 0),
+      usdc, available: freeMargin(usdc, account.initial_margin),
       positions: (account.positions ?? []).filter(item => OPTION.test(item.instrument_name) && Number(item.amount) !== 0).map(item => ({
         instrument: item.instrument_name, amount: Number(item.amount), paid: Number(item.average_price), mark: Number(item.mark_price), value: Number(item.mark_value), profit: Number(item.unrealized_pnl) })),
       orders: (account.open_orders ?? []).filter(item => OPTION.test(item.instrument_name)).map(item => ({ id: item.order_id, instrument: item.instrument_name, side: item.direction, amount: Number(item.amount), filled: Number(item.filled_amount), price: Number(item.limit_price) })),

@@ -11,6 +11,8 @@ export function Pick({ label, value, options, onPick }: { label: string; value: 
   const root = useRef<HTMLSpanElement>(null)
   const [open, setOpen] = useState(false)
   const [picked, setPicked] = useState(value)
+  const [seen, setSeen] = useState(value)
+  if (seen !== value) { setSeen(value); setPicked(value) }
   const choose = (next: string) => { setPicked(next); setOpen(false); onPick?.(next); root.current?.querySelector('button')?.focus() }
   const links = () => [...root.current?.querySelectorAll<HTMLElement>('[data-option]') ?? []]
   useEffect(() => {

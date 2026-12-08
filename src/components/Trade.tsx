@@ -1,7 +1,9 @@
 'use client'
 
+import Link from 'next/link'
 import { TRADING } from '@/lib/derive-wire'
-import { Execute } from './Execute'
+import { ClosePosition, Execute } from './Execute'
+import type { OrderLeg } from '@/lib/account'
 import { useId, useState } from 'react'
 import { Pick } from './Pick'
 import { partOf, SLIPPAGE, type Prepared, type Refusal } from '@/domain/orders'
@@ -20,16 +22,35 @@ const REFUSALS: Record<Refusal['refused'], string> = {
  * The trade behind a drawn shape: the amount, take or rest, what the prepared orders win or lose at each price, the
  * orders themselves, and the button that would send them. Drawn on the chart's own price axis.
  */
-export function Trade({ probe, onProbe: setProbe, chance, prepared, live, onRequote, amount, onAmount, mode, onMode, tick, x, width, left, right, low, high, now, changing, snapshot, onTraded }: {
+export function Trade({ probe, onProbe: setProbe, chance, expected, prepared, live, onRequote, amount, onAmount, mode, onMode, tick, x, width, left, right, low, high, now, changing, snapshot, closeLegs, subaccountId, onTraded, engaged, onEngaged, intentKey, balance, restingCount, receipt, onReceipt, settleDate }: {
   /** The price pointed at, shared with the chart above so both read the same place. */
   probe: number | null
   onProbe: (price: number | null) => void
   /** How likely the profitable prices are. */
   chance?: { market: string; mine?: string }
+  /** Expected profit or loss at expiry under the user's drawn curve. */
+  expected?: number
   /** The person already holds a position here: the orders are the difference, and the numbers are the whole position's. */
   changing?: boolean
   snapshot?: Record<string, number>
+  /** Reverse of the held position's legs, for closing inline without leaving the chart. */
+  closeLegs?: OrderLeg[]
+  subaccountId?: number
   onTraded?: () => void
+  /** Held true while a sign-in, deposit or order is under way, so quotes and the button stay put. */
+  engaged: boolean
+  onEngaged: (engaged: boolean) => void
+  /** Identifies the user's current shape, amount and mode, so finished Execute messages clear on edit. */
+  intentKey: string
+  /** Available Derive USDC balance for this asset's market group, when already connected. */
+  balance?: number
+  /** Open resting orders on this asset and date, when already connected. */
+  restingCount?: number
+  /** Preserved completion notice across a post-trade position reload. */
+  receipt?: string | null
+  onReceipt?: (text: string | null) => void
+  /** Formatted settlement date for resting-order guidance. */
+  settleDate?: string
   /** Null until a shape has been drawn: the form is there from the start, with nothing to send yet. */
   prepared: Prepared | Refusal | null
   /** Take: what the held orders would cost on the book this second; null when the book cannot fill them. */
@@ -52,8 +73,6 @@ export function Trade({ probe, onProbe: setProbe, chance, prepared, live, onRequ
 }) {
   const clip = `pnl${useId().replace(/\W/g, '')}`
   const [pressed, setPressed] = useState(false)
-  // A sign-in, deposit or order under way keeps its button in place even if the quote goes stale meanwhile.
-  const [engaged, setEngaged] = useState(false)
   const ready = prepared && 'legs' in prepared ? prepared : null
   const point = (event: React.PointerEvent<SVGSVGElement>) => {
     const bounds = event.currentTarget.getBoundingClientRect()
@@ -66,13 +85,17 @@ export function Trade({ probe, onProbe: setProbe, chance, prepared, live, onRequ
   // A Take is sent with this ceiling on its total cost: the quote plus the allowed slip. The loss cannot pass it.
   const limit = ready ? ready.cost + (ready.slip ?? ready.cost * SLIPPAGE) : 0
   const slip = mode === 'take' ? limit - (ready?.cost ?? 0) : 0
+  const emptyAmount = amount.trim() === ''
+  const maxUsable = balance !== undefined ? Math.floor(balance) : 0
   return <section className="trade" aria-label="Your trade">
     <div className="trade-row trade-setup">
-      <span className="trade-mode"><Pick label="How to trade" value={mode} onPick={next => { setPressed(false); onMode(next as 'take' | 'rest') }}
-        options={changing ? [{ value: 'take', text: 'Take' }] : [{ value: 'take', text: 'Take' }, { value: 'rest', text: 'Rest' }]} /></span>
+      <span className="trade-mode">{changing ? 'Take' : <Pick label="How to trade" value={mode} onPick={next => { setPressed(false); onMode(next as 'take' | 'rest') }}
+        options={[{ value: 'take', text: 'Take' }, { value: 'rest', text: 'Rest' }]} />}</span>
       <label><span className="trade-amount">$<input aria-label="Amount in dollars" type="number" inputMode="decimal" min="1" step="1" value={amount} style={{ width: `${Math.max(2, amount.length) + .4}ch` }} onChange={event => { setPressed(false); onAmount(event.target.value) }} /></span></label>
       <span>{mode === 'take' ? 'now' : 'on the book'}</span>
       <span className="hint">{mode === 'take' ? 'Fills at the book\'s prices when you press, within your limit.' : 'Posts your own prices. You pay if someone sells to you.'}</span>
+      {balance !== undefined && <span className="hint trade-balance">Derive balance: <b>{dollars(balance)}</b>{!engaged && maxUsable >= 1 && Number(amount) !== maxUsable && <> <button type="button" className="distribution-reset" onClick={() => { setPressed(false); onAmount(String(maxUsable)) }}>Use all</button></>}</span>}
+      {!!restingCount && <span className="hint trade-balance">{restingCount} resting order{restingCount === 1 ? '' : 's'} waiting on the book. <Link href="/positions">Manage</Link></span>}
     </div>
     {!prepared && <>
       <div className="trade-view">
@@ -85,7 +108,15 @@ export function Trade({ probe, onProbe: setProbe, chance, prepared, live, onRequ
       </div>
       <div className="trade-row trade-idle"><button type="button" disabled>{mode === 'take' ? 'Take now' : 'Post resting orders'}</button></div>
     </>}
-    {prepared && !ready && <p className="trade-refused" role="status">{REFUSALS[(prepared as Refusal).refused]} <button type="button" className="quiet" onClick={onRequote}>Try again</button></p>}
+    {prepared && !ready && <div className="trade-row trade-refused" role="status">
+      <span>{emptyAmount ? 'Enter an amount to price this trade.'
+        : changing && (prepared as Refusal).refused === 'agrees' ? 'Your shape matches the market.'
+          : REFUSALS[(prepared as Refusal).refused]}</span>
+      {!emptyAmount && (prepared as Refusal).refused === 'needs-selling' && <button type="button" className="quiet" onClick={() => { setPressed(false); onMode('take') }}>Switch to Take</button>}
+      {!emptyAmount && (prepared as Refusal).refused === 'unpriced' && <button type="button" className="quiet" onClick={onRequote}>Try again</button>}
+      {!emptyAmount && changing && (prepared as Refusal).refused === 'agrees' && TRADING && subaccountId !== undefined && closeLegs?.length && snapshot
+        && <ClosePosition subaccountId={subaccountId} legs={closeLegs} snapshot={snapshot} onEngaged={onEngaged} onDone={text => { onReceipt?.(text ?? null); onTraded?.() }} />}
+    </div>}
     {ready && (() => {
       // Straight between strikes, so these prices are every corner of the line.
       const prices = [low, ...new Set((ready.strikes ?? ready.legs.map(leg => leg.option.strike)).filter(strike => strike > low && strike < high).sort((a, b) => a - b)), high]
@@ -111,6 +142,7 @@ export function Trade({ probe, onProbe: setProbe, chance, prepared, live, onRequ
       const sendingLegs = ready.legs.map(leg => ({ instrument: leg.option.name, side: leg.side, amount: leg.amount, price: leg.price, extra: leg.ours }))
       const asset = ready.legs[0]?.option.name.split('-')[0] ?? ''
       const sells = ready.legs.filter(leg => leg.side === 'sell'), buys = ready.legs.length - sells.length
+      const hasThin = mode === 'take' && ready.legs.some(leg => leg.thin)
       return <>
         <div className="trade-view">
         <dl className="trade-stats">
@@ -121,7 +153,7 @@ export function Trade({ probe, onProbe: setProbe, chance, prepared, live, onRequ
           onPointerDown={point} onPointerMove={point}
           // A finger leaves as soon as it lifts: its line stays where it was put, so the odds there can be read.
           onPointerLeave={event => { if (event.pointerType !== 'touch') setProbe(null) }}
-          aria-label={`Profit or loss by price at expiry: lose up to ${round(ready.maxLoss)}, win ${Number.isFinite(ready.maxProfit) ? `up to ${round(ready.maxProfit)}` : 'without limit'}`}>
+          aria-label={`Profit or loss by price at expiry: lose up to ${round(ready.maxLoss + slip)}, win ${Number.isFinite(ready.maxProfit) ? `up to ${round(ready.maxProfit)}` : 'without limit'}`}>
           <defs>
             <clipPath id={`${clip}a`}><rect x="0" y="0" width={width} height={y(0)} /></clipPath>
             <clipPath id={`${clip}c`}><rect x={left} y={top} width={width - left - right} height={bottom - top} /></clipPath>
@@ -148,8 +180,14 @@ export function Trade({ probe, onProbe: setProbe, chance, prepared, live, onRequ
         </svg>
         <p className="trade-where" aria-live="off">{probe === null ? <>Profit if it ends <b>{regions || 'nowhere'}</b>{regions && chance && `: ${chance.market} by the market${chance.mine ? `, ${chance.mine} by you` : ''}`}</>
           : <>At {formatPrice(probe)} you {ready.pnl(probe) >= 0 ? 'make' : 'lose'} <b className={ready.pnl(probe) >= 0 ? 'profit' : 'loss'}>{round(Math.abs(ready.pnl(probe)))}</b></>}</p>
+        {probe === null && expected !== undefined && Number.isFinite(expected) && <p className="trade-where">Average by your curve: <b className={expected >= 0 ? 'profit' : 'loss'}>{expected >= 0 ? '+' : '-'}{round(Math.abs(expected))}</b></p>}
         </div>
-        {ready.legs.length === 0 ? <div className="trade-row trade-idle"><button type="button" disabled>Change now</button></div> : <>
+        {ready.legs.length === 0 ? <div className="trade-row trade-idle">
+          <button type="button" disabled>Change now</button>
+          {TRADING && subaccountId !== undefined && closeLegs?.length && snapshot && <ClosePosition subaccountId={subaccountId} legs={closeLegs} snapshot={snapshot} onEngaged={onEngaged} onDone={text => { onReceipt?.(text ?? null); onTraded?.() }} />}
+          {receipt ? <span className="trade-live" role="status">{receipt} <Link href="/positions">See your positions</Link></span>
+            : <span className="hint trade-needs">Drag the curve or change the amount to adjust, or <Link href="/positions">manage on Your positions</Link>.</span>}
+        </div> : <>
         <details className="trade-orders">
           <summary>{ready.legs.length} order{ready.legs.length === 1 ? '' : 's'}, {dollars(ready.fees + ready.ours)} in fees</summary>
           <p className="hint">{!part ? 'Point at an order to see its part.' : part.side === 'buy'
@@ -162,7 +200,7 @@ export function Trade({ probe, onProbe: setProbe, chance, prepared, live, onRequ
               onFocus={() => setPointed(leg.option.name)} onBlur={() => setPointed(null)}>
               <td className={leg.side}>{leg.side === 'buy' ? 'Buy' : 'Sell'}</td>
               <td>{formatPrice(leg.option.strike)} {leg.option.type === 'C' ? 'call' : 'put'}</td>
-              <td>{leg.amount}{leg.thin && <small>More than the book shows</small>}</td>
+              <td>{leg.amount}{leg.thin && <small>More than the book shows</small>}{mode === 'rest' && leg.option.bid > 0 && leg.price <= leg.option.bid && <small className="trade-behind">Behind best bid</small>}</td>
               <td>${leg.price.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: Math.max(2, Math.ceil(-Math.log10(tick))) })}</td>
             </tr>)}</tbody>
           </table>
@@ -172,15 +210,17 @@ export function Trade({ probe, onProbe: setProbe, chance, prepared, live, onRequ
             Together: profit if it ends {regions}, and never lose more than {round(ready.maxLoss + slip)}.
           </>}</p>
         </details>
+        {hasThin && <p className="trade-warn" role="status">Larger than the top of the book. Market makers may quote a different price.</p>}
         {mode === 'rest' ? <div className="trade-row">
-          {TRADING ? <Execute key={mode} label={`Post ${ready.legs.length} resting order${ready.legs.length === 1 ? '' : 's'}`} asset={asset} mode="rest" legs={sendingLegs} needs={ready.maxLoss} ceiling={ready.maxLoss} tick={tick} /> : <>
+          {TRADING ? <Execute key={mode} label={`Post ${ready.legs.length} resting order${ready.legs.length === 1 ? '' : 's'}`} asset={asset} mode="rest" legs={sendingLegs} needs={ready.maxLoss} ceiling={ready.maxLoss} tick={tick} intentKey={intentKey} onEngaged={onEngaged} onDone={text => { onReceipt?.(text ?? null); onTraded?.() }}
+            note={<span className="trade-live">Up to <b>{dollars(ready.maxLoss)}</b> if all fill{settleDate ? `, waiting up to ${settleDate}` : ''}.</span>} /> : <>
             <button type="button" onClick={() => setPressed(true)}>Post {ready.legs.length} resting order{ready.legs.length === 1 ? '' : 's'}</button>
-            {pressed && <span role="status">Trading is not connected yet. Nothing was sent.</span>}
+            <span className="trade-live" role={pressed ? 'status' : undefined}>{pressed ? 'Trading is not connected yet. Nothing was sent.' : <>Up to <b>{dollars(ready.maxLoss)}</b> if all fill{settleDate ? `, waiting up to ${settleDate}` : ''}.</>}</span>
           </>}
         </div> : engaged || (live != null && live <= limit) ? <div className="trade-row">
           {/* One price: what these orders cost this second. The line under it is the promise that goes with it. */}
           {TRADING ? <Execute key={mode} label={!changing ? `Take now for ${dollars(live ?? ready.cost)}` : (live ?? ready.cost) >= 0 ? `Change now for ${dollars(live ?? ready.cost)}` : `Change now and get ${dollars(-(live ?? ready.cost))}`}
-            asset={asset} mode="take" legs={sendingLegs} needs={Math.max(0, limit)} ceiling={limit} extra={ready.ours} tick={tick} onEngaged={setEngaged} snapshot={changing ? snapshot : undefined} onDone={onTraded}
+            asset={asset} mode="take" legs={sendingLegs} needs={Math.max(0, limit)} ceiling={limit} extra={ready.ours} tick={tick} intentKey={intentKey} onEngaged={onEngaged} snapshot={changing ? snapshot : undefined} onDone={text => { onReceipt?.(text ?? null); onTraded?.() }}
             note={<span className="trade-live">The price moves with the market. {limit >= 0 ? <>You never pay more than <b>{dollars(limit)}</b>.</> : <>You never get less than <b>{dollars(-limit)}</b>.</>}</span>} /> : <>
             <button type="button" onClick={() => setPressed(true)}>Take now for {dollars(live ?? ready.cost)}</button>
             <span className="trade-live" role={pressed ? 'status' : undefined}>{pressed ? 'Trading is not connected yet. Nothing was sent.' : <>The price moves with the market. You never pay more than <b>{dollars(limit)}</b>.</>}</span>

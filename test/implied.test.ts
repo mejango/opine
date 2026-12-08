@@ -2,9 +2,11 @@ import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { candleOf, drawable, snapAt, snapOf, thin, trailOf } from '@/domain/history'
 import { describe, expect, it, vi } from 'vitest'
 import { cached } from '@/lib/derive'
-import { worstAtExpiry, change, costNow, partOf, decompose, holding, prepare, sharesFromHeld, SLIPPAGE, targetAtStrikes, volAtPrice, type BookOption, type HeldLeg, type Knot } from '@/domain/orders'
+import { worstAtExpiry, change, costNow, expectedPnl, expectedPayoff, partOf, decompose, holding, prepare, sharesFromHeld, SLIPPAGE, targetAtStrikes, volAtPrice, type BookOption, type HeldLeg, type Knot } from '@/domain/orders'
+import { accountFor, ask, canTakeBook, freeMargin, take } from '@/lib/account'
+import { errorText } from '@/lib/errors'
 import { byOrderliness, impliedDistribution, normalCdf, sharesWithBids, type OptionQuote } from '@/domain/implied'
-import { chanceWithin, CURVE_TOLERANCE, curveFromShares, curveGap, fitShares, LOOSEST_CURVE, lean, middlePrice, movedShareAtOrAbove, peak, tilt, priceCurve, rangeEdges, rangesFromBoundaries, reshape, shareAtOrAbove, smoothShareAtOrAbove } from '@/domain/ranges'
+import { chanceWithin, CURVE_TOLERANCE, curveFromShares, curveGap, decodeCurve, encodeCurve, fitShares, LOOSEST_CURVE, lean, middlePrice, movedShareAtOrAbove, peak, tilt, priceCurve, rangeEdges, rangesFromBoundaries, reshape, shareAtOrAbove, smoothShareAtOrAbove } from '@/domain/ranges'
 import { depth, parseChain, parseExpiries } from '@/lib/derive-wire'
 
 const flat = (strikes: number[], iv: number): OptionQuote[] => strikes.map(strike => ({ strike, type: 'C', bidIv: iv - .01, askIv: iv + .01, markIv: iv }))
@@ -463,5 +465,123 @@ describe('worstAtExpiry', () => {
     expect(worstAtExpiry([{ type: 'C', strike: 100, amount: -1 }, { type: 'C', strike: 110, amount: 1 }])).toBe(-10)
     expect(worstAtExpiry([{ type: 'P', strike: 100, amount: -1 }])).toBe(-100)
     expect(worstAtExpiry([{ type: 'C', strike: 100, amount: 1 }, { type: 'C', strike: 110, amount: -2 }])).toBe(-Infinity)
+  })
+})
+
+describe('expectedPnl', () => {
+  it('matches the sum of leg expected payoffs minus cost under a curve', () => {
+    const specs = { tick: .1, step: .01, minimum: .1, baseFee: .5, takerRate: .0003, makerRate: .0001, feeCap: .125 }
+    const strikes = [800, 900, 1000, 1100, 1200]
+    const book: BookOption[] = strikes.map(strike => ({ name: `X-1-${strike}-C`, strike, type: 'C', bid: Math.max(1, 1050 - strike), ask: Math.max(2, 1060 - strike), bidSize: 100, askSize: 100, mark: Math.max(1.5, 1055 - strike), bidIv: .6, askIv: .62, markIv: .61 }))
+    const taken = prepare({ knots: [{ strike: 1000, value: 0 }, { strike: 1100, value: 1 }], book, specs, spot: 1000, amount: 100, mode: 'take' })
+    if (!('legs' in taken)) throw new Error(taken.refused)
+    const curve = priceCurve([Math.log(1150), .12, 0, 0, 0, 0])
+    const byLegs = taken.legs.reduce((sum, leg) => sum + (leg.side === 'buy' ? 1 : -1) * leg.amount * expectedPayoff(curve, leg.option.type, leg.option.strike), 0) - taken.cost
+    expect(expectedPnl(taken.pnl, curve)).toBeCloseTo(byLegs, 6)
+  })
+})
+
+describe('account and errors', () => {
+  it('picks the best-funded subaccount when several share a market group', async () => {
+    const mock = {
+      send: async (method: string, params: { subaccount_id?: number }) => {
+        if (method === 'public/get_risk_universes') return [{ managers: [{ manager_id: 7, margin_type: 'SM', instruments: ['ETH-OPTION'], collaterals: [{ name: 'USDC', address: '0x0', erc20: { decimals: 6, underlying_erc20: '0x0' } }] }] }]
+        if (method === 'private/get_subaccounts') return { subaccount_ids: [101, 102, 103] }
+        if (method === 'private/get_subaccount') {
+          if (params.subaccount_id === 101) return { manager_id: 7, collaterals: [{ asset_name: 'USDC', amount: '0' }] }
+          if (params.subaccount_id === 102) return { manager_id: 9, collaterals: [{ asset_name: 'USDC', amount: '999' }] }
+          if (params.subaccount_id === 103) return { manager_id: 7, initial_margin: '180.25', collaterals: [{ asset_name: 'USDC', amount: '250.5' }] }
+        }
+        throw new Error(`unexpected ${method}`)
+      },
+    }
+    expect(await accountFor(mock as unknown as Parameters<typeof accountFor>[0], '0xabc', 'ETH')).toEqual({ subaccountId: 103, usdc: 250.5, available: 180.25 })
+    expect(freeMargin(100, '60')).toBe(60)
+    expect(freeMargin(100, '140')).toBe(100)
+    expect(freeMargin(100, '-5')).toBe(0)
+    expect(freeMargin(100, undefined)).toBe(100)
+  })
+
+  it('turns wallet rejections into plain copy', () => {
+    expect(errorText(Object.assign(new Error('user rejected action (action="signMessage")'), { code: 'ACTION_REJECTED' }))).toBe('Cancelled in your wallet. Nothing was sent.')
+    expect(errorText({ code: 4001 })).toBe('Cancelled in your wallet. Nothing was sent.')
+  })
+
+  it('encodes and decodes shareable curves and rejects invalid inputs', () => {
+    const fit = [Math.log(1550), 0.18423, -0.0215, 0.004, 0, 0] as const
+    const encoded = encodeCurve(fit)
+    expect(encoded).toBe('7.34601,0.18423,-0.0215,0.004')
+    const decoded = decodeCurve(encoded)!
+    expect(decoded.slice(0, 4)).toEqual([7.34601, 0.18423, -0.0215, 0.004])
+    expect(decoded.slice(4)).toEqual([0, 0])
+    expect(decodeCurve('')).toBeNull()
+    expect(decodeCurve('not,numbers')).toBeNull()
+    expect(decodeCurve('7.3,-1')).toBeNull()
+    expect(decodeCurve('7.3,0.1,0,0,0,0,0')).toBeNull()
+  })
+
+  it('keeps knot simplification aligned with bearish and tail views on the live ETH chain', () => {
+    const tickers = JSON.parse(readFileSync(new URL('./fixtures/eth-20261225-tickers.json', import.meta.url), 'utf8')).result.tickers
+    const chain = parseChain(tickers, Date.UTC(2026, 11, 25, 8) / 1000), implied = impliedDistribution(chain)
+    const fit = fitShares(implied.ranges, implied.shares)!, market = priceCurve(fit)
+    const specs = { tick: .1, step: .01, minimum: .1, baseFee: .5, takerRate: .0003, makerRate: .0001, feeCap: .125 }
+    const run = (mineFit: ReturnType<typeof reshape>, amount: number) => {
+      const mine = priceCurve(mineFit)
+      const above = (p: number | null, o: number) => p === null ? o : movedShareAtOrAbove(implied.ranges, implied.shares, market, mine, p)
+      const knots = targetAtStrikes(implied.ranges, implied.shares, implied.ranges.map(range => above(range.lower, 1) - above(range.upper, 0)))
+      return { mine, prepared: prepare({ knots, book: chain.quotes, specs, spot: chain.spot, amount: amount / (1 + SLIPPAGE), mode: 'take' }) }
+    }
+    // Previously -10% bearish at $25 built a backwards bullish call spread (2100C/2350C) with negative EV.
+    const smallBear = run(reshape(fit, .9, 1), 25)
+    if ('legs' in smallBear.prepared) expect(expectedPnl(smallBear.prepared.pnl, smallBear.mine)).toBeGreaterThan(0)
+    // Previously left tail lean at $100 was refused as unpriced.
+    const leftTail = run(lean(fit, 'left', .8)!, 100)
+    if (!('legs' in leftTail.prepared)) throw new Error(leftTail.prepared.refused)
+    expect(expectedPnl(leftTail.prepared.pnl, leftTail.mine)).toBeGreaterThan(0)
+  })
+
+  it('lets RFQ quotes compete briefly, falls back to IOC book orders only for safe trades, and prefers cheaper books', async () => {
+    const buyLeg = { instrument: 'ETH-20261225-1800-C', side: 'buy' as const, amount: 1, price: 40 }
+    const sellLeg = { instrument: 'ETH-20261225-2000-C', side: 'sell' as const, amount: 1, price: 20 }
+    expect(canTakeBook([buyLeg])).toBe(true)
+    expect(canTakeBook([buyLeg, { ...buyLeg, instrument: 'ETH-20261225-1900-C' }])).toBe(true)
+    expect(canTakeBook([buyLeg, sellLeg])).toBe(false)
+
+    // Competition: second poll beats first poll within competeMs.
+    let polls = 0
+    const competing = {
+      send: async (method: string) => {
+        if (method === 'private/send_rfq') return { rfq_id: 'rfq-1' }
+        if (method === 'private/rfq_get_best_quote') {
+          polls++
+          return { best_quote: { id: polls }, is_valid: true, estimated_total_cost: polls === 1 ? '41' : '38', estimated_fee: '1', suggested_max_fee: '1.5', orderbook_total_cost: '40' }
+        }
+        throw new Error(`unexpected ${method}`)
+      },
+      rfq: { cancelRfq: async () => ({}) },
+    }
+    const quoted = await ask(competing as unknown as Parameters<typeof ask>[0], 1, [buyLeg], 45, 0, 500, 15, 10)
+    if (!quoted || 'refused' in quoted) throw new Error('expected quote')
+    expect(quoted.cost).toBe(38)
+    expect(quoted.orderbookCost).toBe(40)
+
+    // Safe 1-leg fallback when no MM quotes: fills via IOC on the book.
+    const placed: unknown[] = []
+    const bookFallback = {
+      send: async (method: string) => {
+        if (method === 'private/send_rfq') return { rfq_id: 'rfq-2' }
+        if (method === 'private/rfq_get_best_quote') return { best_quote: null, is_valid: true, estimated_total_cost: '0', estimated_fee: '0', suggested_max_fee: '0' }
+        throw new Error(`unexpected ${method}`)
+      },
+      rfq: { cancelRfq: async () => ({}) },
+      orders: { place: async (params: unknown) => { placed.push(params); return { order: { filled_amount: '0.6', average_price: '40.2', order_fee: '0.8', extra_fee: '0.5' }, trades: [] } } },
+    }
+    const result = await take(bookFallback as unknown as Parameters<typeof take>[0], 1, [buyLeg], 42, 0, 0.1, { waitMs: 10, competeMs: 0, pollMs: 5 })
+    expect(result).toEqual({ filled: true, cost: 24.12, fee: 1.3, partial: true })
+    expect(placed).toHaveLength(1)
+
+    // Multi-leg trade with a sell never falls back to un-atomic IOC orders.
+    const atomicOnly = await take(bookFallback as unknown as Parameters<typeof take>[0], 1, [buyLeg, sellLeg], 25, 0, 0.1, { waitMs: 10, competeMs: 0, pollMs: 5 })
+    expect(atomicOnly).toEqual({ filled: false, why: 'No market maker quoted this within your limit.' })
   })
 })

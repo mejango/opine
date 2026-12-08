@@ -178,6 +178,13 @@ export function expectedPayoff(curve: PriceCurve, type: 'C' | 'P', strike: numbe
   return sum / 400
 }
 
+/** What a trade's profit or loss averages at expiry under a distribution of the price. */
+export function expectedPnl(pnl: (price: number) => number, curve: PriceCurve): number {
+  let sum = 0
+  for (let index = 0; index < 400; index++) sum += pnl(curve.quantile((index + .5) / 400))
+  return sum / 400
+}
+
 /** An option's price before discounting, from its vol (Black 76). */
 function black(type: 'C' | 'P', forward: number, strike: number, years: number, vol: number): number {
   const root = vol * Math.sqrt(years), d1 = (Math.log(forward / strike) + root * root / 2) / root
@@ -215,6 +222,20 @@ export function volAtPrice(option: BookOption, price: number, forward: number, y
 export function restLimit(option: BookOption, mine: PriceCurve, market: PriceCurve, tick: number): number {
   const fair = option.mark + expectedPayoff(mine, option.type, option.strike) - expectedPayoff(market, option.type, option.strike)
   return Math.floor(Math.min(fair, option.ask > 0 ? option.ask - tick : fair) / tick + 1e-9) * tick
+}
+
+/** The knot (other than the pivot) whose removal changes the piecewise-linear payoff area the least (L1 error). */
+function weakestKnot(points: readonly Knot[], pivot: number): Knot | undefined {
+  let best: Knot | undefined, least = Infinity
+  for (let index = 0; index < points.length; index++) {
+    if (index === pivot) continue
+    const prev = points[index - 1], current = points[index], next = points[index + 1]
+    const loss = prev && next
+      ? (next.strike - prev.strike) * Math.abs(current.value - (prev.value + (next.value - prev.value) * (current.strike - prev.strike) / (next.strike - prev.strike)))
+      : Math.abs(current.strike - (prev ?? next).strike) * Math.abs(current.value - (prev ?? next).value)
+    if (loss < least) { least = loss; best = current }
+  }
+  return best
 }
 
 /**
@@ -260,7 +281,7 @@ export function prepare({ knots, book, specs, spot, amount, mode, limit }: {
     const unpriced = units.find(leg => !usable(priceOf(find(leg.strike, leg.type), leg.units > 0)))
     if (unpriced) { points = without(unpriced.strike); continue }
     if (units.length > most) {
-      const weakest = units.filter(leg => leg.strike !== points[pivot].strike).sort((a, b) => Math.abs(a.units) - Math.abs(b.units))[0]
+      const weakest = weakestKnot(points, pivot)
       if (weakest) { points = without(weakest.strike); continue }
     }
     const fixed = specs.baseFee * units.length

@@ -9,9 +9,12 @@ const PLAIN: Record<number, string> = {
   11008: 'The market moved onto your price.',
   403: 'Derive does not allow trading from your country. Nothing was sent.',
   16002: 'Derive has blocked this wallet. Nothing was sent.',
+  4001: 'Cancelled in your wallet. Nothing was sent.',
 }
 /** A refusal as one plain line: ours for the ones people meet, otherwise Derive's own words without its codes. */
-export const errorText = (error: unknown) => PLAIN[errorCode(error) ?? -1]
+export const errorText = (error: unknown) => (error as { code?: unknown } | null)?.code === 'ACTION_REJECTED'
+  ? PLAIN[4001]
+  : PLAIN[errorCode(error) ?? -1]
   ?? (error instanceof Error ? error.message.replace(/^(private|public)\/\w+: /, '').replace(/^\[-?\d+\] /, '').replace(/ \u2014 ".*"$/, '').split(' (')[0] : 'That did not go through.')
 
 const REASONS: Record<string, string> = {
