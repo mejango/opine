@@ -24,7 +24,7 @@ type Props = {
   /** Shown at the chart's top left, level with its notes. */
   lead?: ReactNode
   /** Set while the chart shows saved odds from the past: said in place of the drawing hint, and nothing can be drawn. */
-  past?: string
+  past?: ReactNode
   /** The market at earlier hours, oldest first, drawn behind the curve and dimmer the older: age runs from 0 (just before) to 1. */
   trail?: readonly { ranges: RangeBin[]; shares: number[]; age: number }[]
   /** Set to draw a candle per saved hour in place of the curve: the saved hours, the odds as they stand now, the hour on show (null is now), and how a press on a candle moves there. */
