@@ -108,7 +108,7 @@ export function Trade({ probe, onProbe: setProbe, chance, prepared, live, onRequ
       const regions = ready.regions.map(region => region.from === null ? `below ${formatPrice(region.to!)}` : region.to === null ? `above ${formatPrice(region.from)}`
         : `${formatPrice(region.from)} to ${formatPrice(region.to)}`).join(', ')
       // What is sent is exactly the prepared orders, as they stand when the button is pressed. Live price ticks must not restart a sign-in or a deposit under way.
-      const sendingLegs = ready.legs.map(leg => ({ instrument: leg.option.name, side: leg.side, amount: leg.amount, price: leg.price }))
+      const sendingLegs = ready.legs.map(leg => ({ instrument: leg.option.name, side: leg.side, amount: leg.amount, price: leg.price, extra: leg.ours }))
       const asset = ready.legs[0]?.option.name.split('-')[0] ?? ''
       const sells = ready.legs.filter(leg => leg.side === 'sell'), buys = ready.legs.length - sells.length
       return <>
@@ -151,7 +151,8 @@ export function Trade({ probe, onProbe: setProbe, chance, prepared, live, onRequ
         </div>
         {ready.legs.length === 0 ? <div className="trade-row trade-idle"><button type="button" disabled>Change now</button></div> : <>
         <details className="trade-orders">
-          <summary>{ready.legs.length} order{ready.legs.length === 1 ? '' : 's'}, {dollars(ready.fees)} in fees</summary>
+          <summary>{ready.legs.length} order{ready.legs.length === 1 ? '' : 's'}, {dollars(ready.fees + ready.ours)} in fees</summary>
+          <p className="hint">Fees: {dollars(ready.fees)} to Derive, {dollars(ready.ours)} to Opine.</p>
           <p className="hint">{!part ? 'Point at an order to see its part.' : part.side === 'buy'
             ? <>Makes <b>{dollars(part.amount)}</b> per $1 {side} {formatPrice(part.option.strike)}. Costs {dollars(part.amount * part.price)}.</>
             : <>Loses <b>{dollars(part.amount)}</b> per $1 {side} {formatPrice(part.option.strike)}. Pays you {dollars(part.amount * part.price)} now.</>}</p>
@@ -180,7 +181,7 @@ export function Trade({ probe, onProbe: setProbe, chance, prepared, live, onRequ
         </div> : engaged || (live != null && live <= limit) ? <div className="trade-row">
           {/* One price: what these orders cost this second. The line under it is the promise that goes with it. */}
           {TRADING ? <Execute key={mode} label={!changing ? `Take now for ${dollars(live ?? ready.cost)}` : (live ?? ready.cost) >= 0 ? `Change now for ${dollars(live ?? ready.cost)}` : `Change now and get ${dollars(-(live ?? ready.cost))}`}
-            asset={asset} mode="take" legs={sendingLegs} needs={Math.max(0, limit)} ceiling={limit} tick={tick} onEngaged={setEngaged} snapshot={changing ? snapshot : undefined} onDone={onTraded}
+            asset={asset} mode="take" legs={sendingLegs} needs={Math.max(0, limit)} ceiling={limit} extra={ready.ours} tick={tick} onEngaged={setEngaged} snapshot={changing ? snapshot : undefined} onDone={onTraded}
             note={<span className="trade-live">The price moves with the market. {limit >= 0 ? <>You never pay more than <b>{dollars(limit)}</b>.</> : <>You never get less than <b>{dollars(-limit)}</b>.</>}</span>} /> : <>
             <button type="button" onClick={() => setPressed(true)}>Take now for {dollars(live ?? ready.cost)}</button>
             <span className="trade-live" role={pressed ? 'status' : undefined}>{pressed ? 'Trading is not connected yet. Nothing was sent.' : <>The price moves with the market. You never pay more than <b>{dollars(limit)}</b>.</>}</span>

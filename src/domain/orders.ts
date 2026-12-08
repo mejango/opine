@@ -17,6 +17,8 @@ export type Leg = {
   /** Limit price per contract. */
   price: number
   fee: number
+  /** This order's share of Opine's own fee. */
+  ours: number
   /** The order is larger than the size the book shows at this price. */
   thin: boolean
 }
@@ -25,7 +27,11 @@ export type Prepared = {
   legs: Leg[]
   /** Paid for bought legs less received for sold legs. */
   premium: number
+  /** Derive's fees. */
   fees: number
+  /** Opine's own fee, charged by Derive on top of its own and passed on. */
+  ours: number
+  /** Premium and both fees. */
   cost: number
   maxLoss: number
   /** Infinity when the payoff keeps rising past the last strike. */
@@ -46,19 +52,30 @@ export type Prepared = {
  */
 export const SLIPPAGE = 0.02
 
+/** Opine's own fee: this part of what the orders cost in premium, and nothing when they pay the person. */
+export const OPINE_RATE = 0.025
+const oursOn = (premium: number) => OPINE_RATE * Math.max(0, premium)
+/** The orders' premium and Opine's fee on it, the fee shared among the buys by what each costs, so the orders' parts still add up to the whole. */
+function charged(legs: readonly Omit<Leg, 'ours'>[]): { legs: Leg[]; premium: number; ours: number } {
+  const premium = legs.reduce((sum, leg) => sum + (leg.side === 'buy' ? 1 : -1) * leg.amount * leg.price, 0), ours = oursOn(premium)
+  const bought = legs.reduce((sum, leg) => sum + (leg.side === 'buy' ? leg.amount * leg.price : 0), 0)
+  return { premium, ours, legs: legs.map(leg => ({ ...leg, ours: leg.side === 'buy' && bought > 0 ? ours * leg.amount * leg.price / bought : 0 })) }
+}
+
 /**
- * What the same orders would cost on the book as it stands now: buys at the ask, sells at the bid, fees included.
+ * What the same orders would cost on the book as it stands now: buys at the ask, sells at the bid, Derive's fees and Opine's included.
  * Null when an order has nothing to trade against, which is how an emptied book shows up.
  */
 export function costNow(legs: readonly Leg[], book: readonly BookOption[], specs: Specs, spot: number): number | null {
-  let cost = 0
+  let premium = 0, fees = 0
   for (const leg of legs) {
     const option = book.find(item => item.name === leg.option.name)
     const price = !option ? 0 : leg.side === 'buy' ? option.ask : option.bid
     if (!(price >= specs.tick) || leg.amount > (leg.side === 'buy' ? option!.askSize : option!.bidSize) && !leg.thin) return null
-    cost += (leg.side === 'buy' ? 1 : -1) * leg.amount * price + specs.baseFee + leg.amount * Math.min(specs.takerRate * spot, specs.feeCap * price)
+    premium += (leg.side === 'buy' ? 1 : -1) * leg.amount * price
+    fees += specs.baseFee + leg.amount * Math.min(specs.takerRate * spot, specs.feeCap * price)
   }
-  return cost
+  return premium + fees + oursOn(premium)
 }
 
 export type Refusal = { refused: 'small' | 'unpriced' | 'agrees' | 'needs-selling' }
@@ -125,9 +142,9 @@ export function worstAtExpiry(legs: readonly { type: 'C' | 'P'; strike: number; 
   return Math.min(...[0, ...legs.map(leg => leg.strike)].map(price => legs.reduce((sum, leg) => sum + leg.amount * intrinsic(leg.type, leg.strike, price), 0)))
 }
 
-/** One order's own profit at a price at expiry, its premium and fee included. The orders' parts add up to the whole trade's. */
+/** One order's own profit at a price at expiry, its premium, its fee and its share of Opine's fee included. The orders' parts add up to the whole trade's. */
 export const partOf = (leg: Leg) => (price: number) =>
-  signed(leg) * (Math.max(0, leg.option.type === 'C' ? price - leg.option.strike : leg.option.strike - price) - leg.price) - leg.fee
+  signed(leg) * (Math.max(0, leg.option.type === 'C' ? price - leg.option.strike : leg.option.strike - price) - leg.price) - leg.fee - leg.ours
 
 /**
  * How a set of options (amounts signed: bought positive, sold negative) ends at expiry after `cost`: the profit at any
@@ -247,10 +264,9 @@ export function prepare({ knots, book, specs, spot, amount, mode, limit }: {
       if (weakest) { points = without(weakest.strike); continue }
     }
     const fixed = specs.baseFee * units.length
-    const perUnit = units.reduce((sum, leg) => {
-      const price = priceOf(find(leg.strike, leg.type), leg.units > 0)
-      return sum + leg.units * price + Math.abs(leg.units) * perContract(price)
-    }, 0)
+    const priced = units.map(leg => ({ units: leg.units, price: priceOf(find(leg.strike, leg.type), leg.units > 0) }))
+    const net = priced.reduce((sum, leg) => sum + leg.units * leg.price, 0)
+    const perUnit = net + oursOn(net) + priced.reduce((sum, leg) => sum + Math.abs(leg.units) * perContract(leg.price), 0)
     if (budget <= fixed) return { refused: 'small' }
     if (!(perUnit > 0)) return { refused: 'unpriced' }
     const scale = (budget - fixed) / perUnit
@@ -277,22 +293,21 @@ export function prepare({ knots, book, specs, spot, amount, mode, limit }: {
     }
     if (!orders.length) return { refused: 'small' }
 
-    const legs: Leg[] = orders.map(leg => {
+    const { legs, premium, ours } = charged(orders.map(leg => {
       const size = Number((Math.abs(leg.count) * specs.step).toFixed(8))
       const side = leg.count > 0 ? 'buy' as const : 'sell' as const
       return { option: leg.option, side, amount: size, price: leg.price, fee: specs.baseFee + size * perContract(leg.price),
         thin: take && size > (side === 'buy' ? leg.option.askSize : leg.option.bidSize) }
-    })
-    const premium = legs.reduce((sum, leg) => sum + signed(leg) * leg.price, 0)
+    }))
     const fees = legs.reduce((sum, leg) => sum + leg.fee, 0)
-    const cost = premium + fees
+    const cost = premium + fees + ours
     const end = outcome(legs.map(leg => ({ option: leg.option, amount: signed(leg) })), cost)
     if (!end) return { refused: 'unpriced' }
     // The worst case of the orders as rounded, not their cost alone, is held to the amount.
     if (end.maxLoss > amount + 1e-9) { budget *= .99; continue }
     // Orders that lose wherever the price ends (the spread between bids and asks ate the payoff) are not offered.
     if (!(end.maxProfit > 0)) return { refused: 'unpriced' }
-    return { legs, premium, fees, cost, ...end }
+    return { legs, premium, fees, ours, cost, ...end }
   }
   return { refused: 'unpriced' }
 }
@@ -305,7 +320,7 @@ const strikesOf = (held: readonly { option: BookOption }[]) => [...new Set(held.
 /** A held position as it stands, with nothing to trade: what it can still lose and make, counting what was paid for it. */
 export function holding(held: readonly HeldLeg[]): Prepared | null {
   const end = outcome(held, basisOf(held))
-  return end && { legs: [], premium: 0, fees: 0, cost: 0, strikes: strikesOf(held), ...end }
+  return end && { legs: [], premium: 0, fees: 0, ours: 0, cost: 0, strikes: strikesOf(held), ...end }
 }
 
 // ponytail: a position does not say how strongly its owner disagrees with the market, only where. Half way between the
@@ -354,7 +369,7 @@ export function change({ knots, book, specs, spot, amount, held }: {
     if (!('legs' in target)) return target
     const wanted = new Map(target.legs.map(leg => [leg.option.name, signed(leg)]))
     const have = new Map(held.map(leg => [leg.option.name, leg.amount]))
-    const legs: Leg[] = []
+    const bare: Omit<Leg, 'ours'>[] = []
     const after = new Map(have)
     for (const name of new Set([...wanted.keys(), ...have.keys()])) {
       const option = book.find(item => item.name === name) ?? held.find(leg => leg.option.name === name)!.option
@@ -364,19 +379,19 @@ export function change({ knots, book, specs, spot, amount, held }: {
       // A difference too small for Derive to take, or with nobody to trade it against, is left as it is: what is shown
       // is the position that results, not the one aimed at.
       if (size < specs.minimum - 1e-9 || !(price >= specs.tick)) continue
-      legs.push({ option, side, amount: size, price, fee: specs.baseFee + size * perContract(price), thin: size > (side === 'buy' ? option.askSize : option.bidSize) })
+      bare.push({ option, side, amount: size, price, fee: specs.baseFee + size * perContract(price), thin: size > (side === 'buy' ? option.askSize : option.bidSize) })
       after.set(name, Number(((have.get(name) ?? 0) + count * specs.step).toFixed(8)))
     }
-    if (!legs.length) return { refused: 'agrees' }
-    const premium = legs.reduce((sum, leg) => sum + signed(leg) * leg.price, 0)
+    if (!bare.length) return { refused: 'agrees' }
+    const { legs, premium, ours } = charged(bare)
     const fees = legs.reduce((sum, leg) => sum + leg.fee, 0)
-    const cost = premium + fees
+    const cost = premium + fees + ours
     const stands = [...after].filter(([, count]) => Math.abs(count) > 1e-9).map(([name, count]) => ({ option: legs.find(leg => leg.option.name === name)?.option ?? held.find(leg => leg.option.name === name)!.option, amount: count }))
     const end = outcome(stands, basis + cost)
     if (!end) return { refused: 'unpriced' }
     const slip = SLIPPAGE * legs.reduce((sum, leg) => sum + leg.amount * leg.price, 0)
     if (end.maxLoss + slip > amount + 1e-9) { budget *= .96; continue }
-    return { legs, premium, fees, cost, slip, strikes: strikesOf(stands), ...end }
+    return { legs, premium, fees, ours, cost, slip, strikes: strikesOf(stands), ...end }
   }
   return { refused: 'small' }
 }

@@ -135,7 +135,8 @@ Nothing is signed or sent. The page turns the drawn shape and the amount into th
 - [ ] Accepted for now, jango to rule: the trading key cannot be rotated (one fixed key per wallet because of Derive's six-key cap), so a copy stolen from a browser works again whenever the owner next allows the key. Two tabs can still race a close between the re-check and the fill.
 - [x] Hover on both charts reads the chance of ending below and above the pointed price (`chanceEitherSide` in `src/domain/ranges.ts`); tagline "What do we think?".
 - [x] Referral code `opine` (jango, 2026-12-08; registered on mainnet only) sent with resting orders, quote requests and fills in `src/lib/account.ts`. Not yet seen on a real trade: testnet has no such code and the throwaway testnet key is gone.
-- [ ] Fee 2.5% (jango): not charged yet. Needs a ruling on what it is 2.5% of, then Derive's `extra_fee` on the order and the quote request, shown in the fees and held inside the amount
+- [x] Fee 2.5% (jango, 2026-12-08: "do the 2.5% fee thing"): `OPINE_RATE` in `src/domain/orders.ts`, taken on the orders' net premium when that is positive, shared among the buys, inside the cost and so inside the amount; sent as Derive's `extra_fee` on quote requests and resting orders (mainnet only, where the code exists); shown as "Fees: $x to Derive, $y to Opine". A close carries none. Tests cover the amount, the shares and the cost; the panel was read in the browser.
+- [ ] Not pushed. Unproven until one small mainnet Take and one Rest: that Derive accepts `extra_fee` under our code, that its fee estimate and suggested allowance count it, and that "You paid" does not count it twice (the fill's `fee` and `extra_fee` are added)
 - [ ] jango: real wallet on testnet at port 3022, then one small mainnet trade before the flag goes on
 
 ## Change a held position from the chart (2026-12-04)

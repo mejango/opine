@@ -213,33 +213,37 @@ export const withdrawUsdc = (signer: Signer, subaccountId: number, amount: numbe
  * mainnet only (`public/get_all_referral_codes`), so testnet orders go without one.
  */
 const REFERRAL = NETWORK === 'mainnet' ? 'opine' : undefined
+/**
+ * Opine's own fee as Derive takes it: a dollar amount on the order (`extra_fee`), paid by the trader on top of Derive's
+ * fees and passed on to the code's owner. Derive pays it only with a referral code, so testnet orders carry none.
+ */
+const extraFee = (dollars: number | undefined) => REFERRAL && dollars && dollars >= 1e-6 ? dollars.toFixed(6) : undefined
 
-export type OrderLeg = { instrument: string; side: 'buy' | 'sell'; amount: number; price: number }
+export type OrderLeg = { instrument: string; side: 'buy' | 'sell'; amount: number; price: number; /** Rest: Opine's fee on this order, in dollars. */ extra?: number }
 const text = (value: number) => value.toLocaleString('en-US', { useGrouping: false, maximumFractionDigits: 8 })
 
 /** `most` is the most this can cost once filled (the least it pays, when negative): the cost plus the fee allowance that is signed. */
 export type Quote = { rfqId: string; cost: number; fee: number; most: number; quote: object; maxFee: string }
-const legsAsked = (legs: readonly OrderLeg[]) => legs.map(leg => ({ instrumentName: leg.instrument, amount: text(leg.amount), direction: leg.side }))
 
 /**
  * Asks market makers to price every leg as one package, and waits a short while for the best answer. `cost` is what
  * the package costs (negative when it pays you), before `fee`. Null when nobody quoted in time. An unanswered or
- * unwanted request should be withdrawn with `withdraw`.
+ * unwanted request should be withdrawn with `withdraw`. `extra` is Opine's fee on the whole package, in dollars: a close has none.
  */
-export async function ask(client: DeriveClient, subaccountId: number, legs: readonly OrderLeg[], ceiling?: number, waitMs = 12_000): Promise<Quote | { refused: string } | null> {
-  const asked = legsAsked(legs)
-  // Sent as Derive's own message, not through the SDK's `sendRfq`, which has no place for the referral code.
-  const rfq = await call<{ rfq_id: string }>(client, 'private/send_rfq', { subaccount_id: subaccountId, label: 'opine', referral_code: REFERRAL, max_total_cost: ceiling?.toFixed(2),
-    legs: asked.map(leg => ({ instrument_name: leg.instrumentName, amount: leg.amount, direction: leg.direction })) })
+export async function ask(client: DeriveClient, subaccountId: number, legs: readonly OrderLeg[], ceiling?: number, extra = 0, waitMs = 12_000): Promise<Quote | { refused: string } | null> {
+  const asked = legs.map(leg => ({ instrument_name: leg.instrument, amount: text(leg.amount), direction: leg.side })), ours = extraFee(extra)
+  // Sent as Derive's own messages, not through the SDK's `sendRfq` and `getBestQuote`, which have no place for the referral code or Opine's fee.
+  const rfq = await call<{ rfq_id: string }>(client, 'private/send_rfq', { subaccount_id: subaccountId, label: 'opine', referral_code: REFERRAL, extra_fee: ours, max_total_cost: ceiling?.toFixed(2), legs: asked })
   for (const until = Date.now() + waitMs; Date.now() < until; await new Promise(resolve => setTimeout(resolve, 1_000))) {
-    const best = await client.rfq.getBestQuote({ subaccountId, rfqId: rfq.rfq_id, direction: 'buy', legs: asked })
+    const best = await call<Awaited<ReturnType<DeriveClient['rfq']['getBestQuote']>>>(client, 'private/rfq_get_best_quote', { subaccount_id: subaccountId, rfq_id: rfq.rfq_id, direction: 'buy', legs: asked, extra_fee: ours })
     if (!best.best_quote) continue
     if (!best.is_valid) { await withdraw(client, subaccountId, rfq.rfq_id); return { refused: reasonText(best.invalid_reason) } }
     const cost = Number(best.estimated_total_cost), fee = Number(best.estimated_fee)
     if (ceiling !== undefined && !(cost + fee <= ceiling)) continue
     // The fee the signature allows is held inside the ceiling too: Derive's suggested allowance is looser than its estimate.
     // Without a ceiling (a close) it is held to half again the estimate, so the amount shown is a floor, not a guess.
-    const allowed = Math.floor(Math.min(Number(best.suggested_max_fee), ceiling === undefined ? fee * 1.5 : ceiling - cost) * 1e6) / 1e6
+    // Opine's fee is added to the allowance in case Derive's suggestion leaves it out; the ceiling holds either way.
+    const allowed = Math.floor(Math.min(Number(best.suggested_max_fee) + (ours ? extra : 0), ceiling === undefined ? fee * 1.5 : ceiling - cost) * 1e6) / 1e6
     return { rfqId: rfq.rfq_id, cost, fee, most: cost + allowed, quote: best.best_quote, maxFee: allowed.toFixed(6) }
   }
   await withdraw(client, subaccountId, rfq.rfq_id)
@@ -248,19 +252,19 @@ export async function ask(client: DeriveClient, subaccountId: number, legs: read
 
 export const withdraw = (client: DeriveClient, subaccountId: number, rfqId: string) => client.rfq.cancelRfq({ subaccountId, rfqId }).then(() => {}, () => {})
 
-/** Fills a quote from `ask`: every leg, or nothing. Returns the fee Derive charged. */
+/** Fills a quote from `ask`: every leg, or nothing. Returns the fees charged: Derive's and Opine's. */
 export async function fill(client: DeriveClient, subaccountId: number, quote: Quote): Promise<number> {
   // The signature runs the SDK's hour (Derive refuses shorter ones here). A key is renewed at sign-in when it has under a day left, so it outlives the signature.
   // The SDK signs the fill; the referral code, which is not part of what is signed, is added to the message it built.
   const signed = await (client.rfq as unknown as { buildExecutePayload: (params: object) => Promise<object> }).buildExecutePayload({ subaccountId, quote: quote.quote, maxFee: quote.maxFee, enableTakerProtection: true, label: 'opine' })
   const done = await call(client, 'private/execute_quote', { ...signed, referral_code: REFERRAL })
-  const charged = Number((done as { fee?: string }).fee)
-  return Number.isFinite(charged) ? charged : quote.fee
+  const charged = Number((done as { fee?: string }).fee), ours = Number((done as { extra_fee?: string }).extra_fee) || 0
+  return Number.isFinite(charged) ? charged + ours : quote.fee
 }
 
 /** Take: every leg in one request, filled whole or not at all, for no more than `ceiling` in total. */
-export async function take(client: DeriveClient, subaccountId: number, legs: readonly OrderLeg[], ceiling: number): Promise<{ filled: true; cost: number; fee: number } | { filled: false; why: string }> {
-  const quote = await ask(client, subaccountId, legs, ceiling)
+export async function take(client: DeriveClient, subaccountId: number, legs: readonly OrderLeg[], ceiling: number, extra = 0): Promise<{ filled: true; cost: number; fee: number } | { filled: false; why: string }> {
+  const quote = await ask(client, subaccountId, legs, ceiling, extra)
   if (!quote) return { filled: false, why: 'No market maker quoted this within your limit.' }
   if ('refused' in quote) return { filled: false, why: quote.refused }
   return { filled: true, cost: quote.cost, fee: await fill(client, subaccountId, quote) }
@@ -272,7 +276,7 @@ export async function rest(client: DeriveClient, subaccountId: number, legs: rea
   const label = `opine-${Date.now().toString(36)}`
   try {
     for (const leg of legs) await client.orders.place({ subaccountId, instrumentName: leg.instrument, direction: leg.side, amount: text(leg.amount),
-      limitPrice: leg.price.toFixed(Math.max(0, Math.ceil(-Math.log10(tick)))), orderType: 'limit', timeInForce: 'post_only', label, referralCode: REFERRAL,
+      limitPrice: leg.price.toFixed(Math.max(0, Math.ceil(-Math.log10(tick)))), orderType: 'limit', timeInForce: 'post_only', label, referralCode: REFERRAL, extraFee: extraFee(leg.extra),
       // The fee allowance is the SDK's: Derive refuses a resting order whose allowance is under its own buffer rule, and charges its normal fee whatever the allowance.
       // Derive cancels an order when its signature expires, and the SDK's default is five minutes. A resting order waits until its option settles, or until the key that signed it ends.
       signatureExpirySec: Math.min(settles(leg.instrument), keyEndsAt - 60) })

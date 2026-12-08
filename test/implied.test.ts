@@ -256,7 +256,11 @@ describe('prepared orders', () => {
     expect(taken.cost).toBeLessThanOrEqual(500)
     expect(taken.cost).toBeGreaterThan(470)
     for (const price of [700, 1000, 1300]) expect(taken.legs.reduce((sum, leg) => sum + partOf(leg)(price), 0)).toBeCloseTo(taken.pnl(price), 6)
-    expect(taken.cost).toBeCloseTo(taken.premium + taken.fees, 9)
+    // Opine's fee is a fortieth of the premium, shared among the buys, and inside the amount with the rest.
+    expect(taken.ours).toBeCloseTo(.025 * taken.premium, 9)
+    expect(taken.legs.reduce((sum, leg) => sum + leg.ours, 0)).toBeCloseTo(taken.ours, 9)
+    expect(taken.legs.every(leg => leg.side === 'buy' || leg.ours === 0)).toBe(true)
+    expect(taken.cost).toBeCloseTo(taken.premium + taken.fees + taken.ours, 9)
     expect(taken.maxLoss).toBeCloseTo(taken.cost, 6)
     expect(taken.legs.some(leg => leg.side === 'sell')).toBe(true)
     expect(taken.legs.every(leg => leg.amount >= specs.minimum && leg.price === (leg.side === 'buy' ? leg.option.ask : leg.option.bid))).toBe(true)
@@ -274,6 +278,7 @@ describe('prepared orders', () => {
     if (!('legs' in rested)) throw new Error(rested.refused)
     expect(rested.legs.every(leg => leg.side === 'buy' && leg.price === limit(leg.option))).toBe(true)
     expect(rested.maxLoss).toBeCloseTo(rested.cost, 6)
+    for (const leg of rested.legs) expect(leg.ours).toBeCloseTo(.025 * leg.amount * leg.price, 9)
     expect(rested.maxProfit).toBe(Infinity)
     expect(prepare({ knots: bump, book, specs, spot: 1000, amount: 500, mode: 'rest', limit })).toEqual({ refused: 'needs-selling' })
   })
@@ -331,7 +336,7 @@ describe('prepared orders', () => {
   it('changes a held position by trading only the difference, with the amount as the most the whole can lose', () => {
     const taken = prepare({ knots: bump, book, specs, spot: 1000, amount: 500, mode: 'take' })
     if (!('legs' in taken)) throw new Error('no trade')
-    const held: HeldLeg[] = taken.legs.map(leg => ({ option: leg.option, amount: (leg.side === 'buy' ? 1 : -1) * leg.amount, paid: leg.price + (leg.side === 'buy' ? 1 : -1) * leg.fee / leg.amount }))
+    const held: HeldLeg[] = taken.legs.map(leg => ({ option: leg.option, amount: (leg.side === 'buy' ? 1 : -1) * leg.amount, paid: leg.price + (leg.side === 'buy' ? 1 : -1) * (leg.fee + leg.ours) / leg.amount }))
     // As it stands it can lose what it cost, and no more.
     const now = holding(held)!
     expect(now.maxLoss).toBeCloseTo(taken.maxLoss, 6)

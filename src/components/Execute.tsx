@@ -15,7 +15,7 @@ type Step = { kind: 'idle' } | { kind: 'busy'; text: string } | { kind: 'done' |
   | { kind: 'deposit'; address: string; token: string; decimals: number; least: number; have: number }
 
 /** The button that sends the prepared orders from the person's own wallet and Derive account, and what happens after. */
-export function Execute({ label, note, asset, mode, legs, needs, ceiling, tick, onEngaged, snapshot, onDone }: {
+export function Execute({ label, note, asset, mode, legs, needs, ceiling, extra, tick, onEngaged, snapshot, onDone }: {
   label: string
   note?: ReactNode
   asset: string
@@ -25,6 +25,8 @@ export function Execute({ label, note, asset, mode, legs, needs, ceiling, tick, 
   needs: number
   /** Take: the most the whole trade may cost. */
   ceiling: number
+  /** Take: Opine's fee on the whole trade, in dollars. */
+  extra?: number
   tick: number
   /** Told while a sign-in, a deposit or an order is under way, so the panel keeps this button in place meanwhile. */
   onEngaged?: (engaged: boolean) => void
@@ -55,7 +57,7 @@ export function Execute({ label, note, asset, mode, legs, needs, ceiling, tick, 
       }
       if (mode === 'take') {
         busy('Asking market makers for a price')
-        const result = await lib.take(link, account.subaccountId, legs, ceiling)
+        const result = await lib.take(link, account.subaccountId, legs, ceiling, extra)
         if (result.filled) onDone?.()
         const paid = result.filled ? result.cost + result.fee : 0
         setStep(result.filled ? { kind: 'done', held: true, text: paid >= 0 ? `Done. You paid ${dollars(paid)}.` : `Done. You got ${dollars(-paid)} back.` } : { kind: 'error', text: `Nothing was traded. ${result.why}` })
