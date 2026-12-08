@@ -78,7 +78,7 @@ export function costNow(legs: readonly Leg[], book: readonly BookOption[], specs
   return premium + fees + oursOn(premium)
 }
 
-export type Refusal = { refused: 'small' | 'unpriced' | 'agrees' | 'needs-selling' }
+export type Refusal = { refused: 'small' | 'unpriced' | 'agrees' | 'needs-selling' } | { refused: 'losing'; /** A larger amount at which the same shape wins, when one of those tried does. */ more?: number }
 
 // ponytail: a range the market prices at nothing still costs something; a tenth of a point stands in for it.
 const FLOOR = 0.001
@@ -183,6 +183,17 @@ export function expectedPnl(pnl: (price: number) => number, curve: PriceCurve): 
   let sum = 0
   for (let index = 0; index < 400; index++) sum += pnl(curve.quantile((index + .5) / 400))
   return sum / 400
+}
+
+/**
+ * A new trade is offered only when it wins on average by the user's own curve. A shape close to the market's can cost
+ * more in fees and spread than it stands to make: that one is refused, with the first larger amount at which it wins.
+ */
+export function worthTaking(build: (amount: number) => Prepared | Refusal, amount: number, curve: PriceCurve): Prepared | Refusal {
+  const wins = (built: Prepared | Refusal) => 'legs' in built && expectedPnl(built.pnl, curve) > 0
+  const first = build(amount)
+  if (!('legs' in first) || wins(first)) return first
+  return { refused: 'losing', more: [2.5, 5, 10].map(times => amount * times).find(next => wins(build(next))) }
 }
 
 /** An option's price before discounting, from its vol (Black 76). */

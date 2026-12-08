@@ -3,7 +3,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { Coefficients } from '@/domain/distribution'
 import type { Candle } from '@/domain/history'
-import { change, costNow, expectedPnl, holding, prepare, restLimit, SLIPPAGE, targetAtStrikes, volAtPrice, type BookOption, type HeldLeg, type Prepared, type Refusal, type Specs } from '@/domain/orders'
+import { change, costNow, expectedPnl, holding, prepare, worthTaking, restLimit, SLIPPAGE, targetAtStrikes, volAtPrice, type BookOption, type HeldLeg, type Prepared, type Refusal, type Specs } from '@/domain/orders'
 import { densityLine, encodeCurve, formatPrice, lean, middleSlope, movedShareAtOrAbove, peak as sharpened, plotOf, rangeEdges, tilt, priceCurve, reshape, type RangeBin, chanceEitherSide, chanceWithin, formatChance, middlePrice } from '@/domain/ranges'
 
 import { Trade } from './Trade'
@@ -201,7 +201,7 @@ function Chart({ note, hidden, depth, lead, past, trail, candles, ranges, shares
       // A Take is sized a little under the amount, so the book can move against it before the press and still fit.
       const knots = targetAtStrikes(ranges, shares, own.shares)
       const prepared = changing ? change({ knots, book, specs, spot: now, amount: Number(amount), held: holdings! })
-        : prepare({ knots, book, specs, spot: now, amount: Number(amount) / (mode === 'take' ? 1 + SLIPPAGE : 1), mode, limit: option => restLimit(option, user, market, specs.tick) })
+        : worthTaking(dollars => prepare({ knots, book, specs, spot: now, amount: dollars / (mode === 'take' ? 1 + SLIPPAGE : 1), mode, limit: option => restLimit(option, user, market, specs.tick) }), Number(amount), user)
       // Resting buys become the best bids, which is how they move the shape everyone sees. If any bid's vol cannot be
       // found, the moved shape is withheld.
       const bids = mode === 'rest' && 'legs' in prepared && forward && years ? prepared.legs.map(leg => [leg.option.name, volAtPrice(leg.option, leg.price, forward, years)] as const) : []

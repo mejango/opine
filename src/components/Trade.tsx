@@ -16,6 +16,7 @@ const REFUSALS: Record<Refusal['refused'], string> = {
   unpriced: 'The book has no prices to build this trade right now.',
   agrees: 'Your shape matches the market, so there is nothing to trade.',
   'needs-selling': 'This view needs options sold, so it can only be taken now.',
+  losing: 'Too close to the market to beat the fees. Draw your curve further from it.',
 }
 
 /**
@@ -113,6 +114,7 @@ export function Trade({ probe, onProbe: setProbe, chance, expected, prepared, li
         : changing && (prepared as Refusal).refused === 'agrees' ? 'Your shape matches the market.'
           : REFUSALS[(prepared as Refusal).refused]}</span>
       {!emptyAmount && (prepared as Refusal).refused === 'needs-selling' && <button type="button" className="quiet" onClick={() => { setPressed(false); onMode('take') }}>Switch to Take</button>}
+      {!emptyAmount && (more => more && <button type="button" className="quiet" onClick={() => { setPressed(false); onAmount(String(more)) }}>Or try {dollars(more).replace(/\.00$/, '')}</button>)('refused' in prepared && prepared.refused === 'losing' ? prepared.more : undefined)}
       {!emptyAmount && (prepared as Refusal).refused === 'unpriced' && <button type="button" className="quiet" onClick={onRequote}>Try again</button>}
       {!emptyAmount && changing && (prepared as Refusal).refused === 'agrees' && TRADING && subaccountId !== undefined && closeLegs?.length && snapshot
         && <ClosePosition subaccountId={subaccountId} legs={closeLegs} snapshot={snapshot} onEngaged={onEngaged} onDone={text => { onReceipt?.(text ?? null); onTraded?.() }} />}

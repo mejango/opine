@@ -2,7 +2,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { candleOf, drawable, snapAt, snapOf, thin, trailOf } from '@/domain/history'
 import { describe, expect, it, vi } from 'vitest'
 import { cached } from '@/lib/derive'
-import { worstAtExpiry, change, costNow, expectedPnl, expectedPayoff, partOf, decompose, holding, prepare, sharesFromHeld, SLIPPAGE, targetAtStrikes, volAtPrice, type BookOption, type HeldLeg, type Knot } from '@/domain/orders'
+import { worstAtExpiry, change, costNow, expectedPnl, expectedPayoff, partOf, decompose, holding, prepare, worthTaking, sharesFromHeld, SLIPPAGE, targetAtStrikes, volAtPrice, type BookOption, type HeldLeg, type Knot, type Prepared } from '@/domain/orders'
 import { accountFor, ask, canTakeBook, freeMargin, take } from '@/lib/account'
 import { errorText } from '@/lib/errors'
 import { byOrderliness, impliedDistribution, normalCdf, sharesWithBids, type OptionQuote } from '@/domain/implied'
@@ -541,6 +541,12 @@ describe('account and errors', () => {
     const leftTail = run(lean(fit, 'left', .8)!, 100)
     if (!('legs' in leftTail.prepared)) throw new Error(leftTail.prepared.refused)
     expect(expectedPnl(leftTail.prepared.pnl, leftTail.mine)).toBeGreaterThan(0)
+    // A shape close to the market's loses to fees by its own curve: it is refused, not offered. A bold one is kept.
+    const offer = (mineFit: ReturnType<typeof reshape>, amount: number) => worthTaking(dollars => run(mineFit, dollars).prepared, amount, priceCurve(mineFit))
+    const mild = offer(reshape(fit, 1.03, 1), 100)
+    expect('refused' in mild && mild.refused).toBe('losing')
+    if ('refused' in mild && mild.refused === 'losing' && mild.more) expect(expectedPnl((run(reshape(fit, 1.03, 1), mild.more).prepared as Prepared).pnl, priceCurve(reshape(fit, 1.03, 1)))).toBeGreaterThan(0)
+    expect('legs' in offer(reshape(fit, 1.1, 1), 100)).toBe(true)
   })
 
   it('lets RFQ quotes compete briefly, falls back to IOC book orders only for safe trades, and prefers cheaper books', async () => {

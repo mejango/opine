@@ -249,3 +249,17 @@ Review (2026-12-08): `eslint . --max-warnings=0`, `next typegen && tsc --noEmit`
 - [x] Full checks (`eslint`, `typecheck`, `vitest`, `build`) and review summary in `tasks/todo.md`
 
 Review (2026-12-08): All four upgrades implemented and verified locally (`eslint . --max-warnings=0`, `next typegen && tsc --noEmit`, `vitest run` 46/46 passing, `next build --webpack`). Still requires live testnet/mainnet verification for the new IOC book fallback and `initial_margin` balance capping (`scripts/testnet-walk.ts`) plus the existing mainnet `extra_fee` check.
+
+## Losing trades refused (2026-12-08)
+
+## Plan refinement
+
+- **Objective:** A new trade that loses on average by the user's own curve is refused, with a way forward (jango: "refusal too for these. with a call to action").
+- **System fit:** The rule lives in `src/domain/orders.ts` (`worthTaking`, on `expectedPnl`); the chart calls it where it prepares, `Trade.tsx` only words it.
+- **Reuse and simplicity:** One wrapper around `prepare`, one new `Refusal` kind. Changing a held position is left alone.
+- **Evidence and unknowns:** On the saved ETH book, 3% shifts, a 10% wider curve and a slight lean all lost by their own curve at $100 in 40 of 40 jittered books; 10% shifts won. Unknown how often a larger amount rescues a mild curve.
+- **Verification:** Fixture test (mild refused, bold kept, the suggested amount wins), full check, browser.
+- **Resource budget:** One pass, four files.
+
+- [x] `worthTaking` and test
+- [x] Refusal line and "Or try $x" button
