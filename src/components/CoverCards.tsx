@@ -52,10 +52,12 @@ function LiveCard({ card, tickers, edges, frame, priced }: { card: Card; tickers
   const size = useMemo(() => depth(card.tickers), [card])
   const old = usePast(card.past)
   const shown = old && old !== 'absent' ? old : { ranges: implied.ranges, shares: implied.shares, now: spot }
+  // A past hour is drawn on the live axis. Its own would move with whichever far strikes had a price that hour.
+  const held = useMemo(() => { if (frame || !old || old === 'absent') return frame; const { low, high } = plotOf(implied.ranges, implied.shares); return { low, high } }, [frame, old, implied])
   return <Link ref={link} className="cover-card" data-absent={old === 'absent' ? 'true' : undefined} href={card.href} aria-current={card.current ? 'page' : undefined}>
     <Opening />
     <span className="cover-card-head"><b>{card.title}{card.note && <small>{card.note}</small>}</b><span><i>{size.open} open</i><i>{size.traded} today</i></span></span>
-    <MiniChart id={`mini-${card.id}`} ranges={shown.ranges} shares={shown.shares} now={shown.now} priced={priced} frame={frame} />
+    <MiniChart id={`mini-${card.id}`} ranges={shown.ranges} shares={shown.shares} now={shown.now} priced={priced} frame={held} />
   </Link>
 }
 
