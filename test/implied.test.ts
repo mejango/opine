@@ -518,6 +518,9 @@ describe('account and errors', () => {
     expect(decodeCurve('not,numbers')).toBeNull()
     expect(decodeCurve('7.3,-1')).toBeNull()
     expect(decodeCurve('7.3,0.1,0,0,0,0,0')).toBeNull()
+    expect(decodeCurve('1,2', { low: 800, high: 2600 })).toBeNull()
+    expect(decodeCurve('7.3,50', { low: 800, high: 2600 })).toBeNull()
+    expect(decodeCurve(encoded, { low: 800, high: 2600 })).not.toBeNull()
   })
 
   it('keeps knot simplification aligned with bearish and tail views on the live ETH chain', () => {

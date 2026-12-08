@@ -43,7 +43,7 @@ export async function GET(request: Request) {
       const old = drawable(snap), earlier = plotOf(old.ranges, old.shares, { low, high }).line
       return earlier ? [{ line: earlier, age }] : []
     })
-    const sharedFit = decodeCurve(params.get('v'))
+    const sharedFit = decodeCurve(params.get('v'), { low, high })
     const sharedCurve = sharedFit ? priceCurve(sharedFit) : null
     const sharedLine = sharedCurve ? densityLine(sharedCurve, low, high) : null
 

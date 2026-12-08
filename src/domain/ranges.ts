@@ -85,13 +85,20 @@ export function encodeCurve(fit: Coefficients): string {
   return rounded.join(',')
 }
 
-/** Parses a curve encoded by `encodeCurve`, returning null for any missing, malformed or invalid curve. */
-export function decodeCurve(text: string | null | undefined): Coefficients | null {
+/** Parses a curve encoded by `encodeCurve`, returning null for any missing, malformed, invalid or out-of-range curve. */
+export function decodeCurve(text: string | null | undefined, bounds?: { low: number; high: number }): Coefficients | null {
   if (!text || text.length > 120) return null
   const parts = text.split(',')
   if (parts.length < 2 || parts.length > 6) return null
   const values = parts.map(part => /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(part) ? Number(part) : NaN)
-  try { return validateCoefficients(values) } catch { return null }
+  try {
+    const fit = validateCoefficients(values)
+    if (bounds) {
+      const middle = Math.exp(fit[0])
+      if (!(middle > bounds.low && middle < bounds.high) || fit[1] > 4) return null
+    }
+    return fit
+  } catch { return null }
 }
 
 /** A curve moved and stretched: every price multiplied by `times`, and the spread around the median scaled by `spread`. */

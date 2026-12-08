@@ -6,7 +6,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import type { Coefficients } from '@/domain/distribution'
 import { impliedDistribution, sharesWithBids } from '@/domain/implied'
 import { sharesFromHeld, type HeldLeg, type Specs } from '@/domain/orders'
-import { decodeCurve, fitShares, formatPrice, rangeEdges } from '@/domain/ranges'
+import { decodeCurve, fitShares, formatPrice, plotOf, rangeEdges } from '@/domain/ranges'
 import type { Position } from '@/lib/account'
 import { client, current, restore, watch } from '@/lib/session'
 import { TRADING, depth, fullDay, parseChain, until, type Expiry, type Tickers } from '@/lib/derive-wire'
@@ -36,14 +36,18 @@ export function Market({ assets, asset, expiries, expiry, tickers: first, specs,
   const searchParams = useSearchParams()
   // Hide changes only the address, so nothing is read again: the chart folds away and the dates stay. A date's card brings it back.
   const hidden = searchParams.get('expiry') === 'all'
-  // The user's own shape, seeded from a shared link (`?v=...`) when present.
-  const [mine, setMine] = useState<Coefficients | null>(() => decodeCurve(searchParams.get('v')))
-
-  // The first read chooses which strikes the chart spans; live reads keep them, so the axis does not jump.
-  const edges = useMemo(() => {
-    try { return first && expiry ? rangeEdges(impliedDistribution(parseChain(first, expiry.at)).ranges) : undefined }
-    catch { return undefined }
+  // The first read fixes both the strikes the chart spans and its price bounds (used to ignore off-market `?v=` links).
+  const initial = useMemo(() => {
+    try {
+      if (!first || !expiry) return undefined
+      const implied = impliedDistribution(parseChain(first, expiry.at))
+      const { low, high } = plotOf(implied.ranges, implied.shares)
+      return { edges: rangeEdges(implied.ranges), bounds: { low, high } }
+    } catch { return undefined }
   }, [first, expiry])
+  const edges = initial?.edges
+  // The user's own shape, seeded from a shared link (`?v=...`) when its middle sits inside this market's price range.
+  const [mine, setMine] = useState<Coefficients | null>(() => initial ? decodeCurve(searchParams.get('v'), initial.bounds) : null)
   const read = useMemo(() => {
     if (!tickers || !expiry) return null
     try {
