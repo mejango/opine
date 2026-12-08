@@ -187,16 +187,10 @@ function Chart({ note, hidden, depth, lead, past, trail, candles, ranges, shares
   }
   // Until the curve or amount is moved off the position as it stands, the panel shows the standing position.
   const standing = changing && mine === (base ?? null) && amount === baseAmount ? holding(holdings!) : null
-  // The trade is a quote, held still while the book ticks under it: it is prepared again when the shape, the amount
-  // or the mode changes, every ten seconds, or when the user asks. Live prices show beside the button, not in the orders.
+  // The trade is a quote, held still while the book ticks under it: it is prepared again only when the shape, the amount
+  // or the mode changes, or when the user asks. Live prices show beside the button, not in the orders. It is never
+  // rebuilt on a timer: a small move in the book can pick quite different orders, and the trade must not change unasked.
   const [asked, setAsked] = useState(0)
-  // Left alone, the quote is prepared again every ten seconds, counted from the user's last change. Paused while Execute is busy.
-  const editing = mine != null
-  useEffect(() => {
-    if (!editing || engaged) return
-    const again = setInterval(() => setAsked(count => count + 1), 10_000)
-    return () => clearInterval(again)
-  }, [editing, engaged, mine, amount, mode])
   const intentKey = `${mine?.join() ?? ''}|${amount}|${mode}|${holdKey}`
   const key = mine && market && own?.shares && book && specs && now ? `${intentKey}|${asked}` : ''
   const [trade, setTrade] = useState<{ key: string; prepared: Prepared | Refusal; after: number[] | null } | null>(null)
