@@ -152,7 +152,6 @@ export function Trade({ probe, onProbe: setProbe, chance, prepared, live, onRequ
         {ready.legs.length === 0 ? <div className="trade-row trade-idle"><button type="button" disabled>Change now</button></div> : <>
         <details className="trade-orders">
           <summary>{ready.legs.length} order{ready.legs.length === 1 ? '' : 's'}, {dollars(ready.fees + ready.ours)} in fees</summary>
-          <p className="hint">Fees: {dollars(ready.fees)} to Derive, {dollars(ready.ours)} to Opine.</p>
           <p className="hint">{!part ? 'Point at an order to see its part.' : part.side === 'buy'
             ? <>Makes <b>{dollars(part.amount)}</b> per $1 {side} {formatPrice(part.option.strike)}. Costs {dollars(part.amount * part.price)}.</>
             : <>Loses <b>{dollars(part.amount)}</b> per $1 {side} {formatPrice(part.option.strike)}. Pays you {dollars(part.amount * part.price)} now.</>}</p>
