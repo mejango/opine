@@ -2,12 +2,14 @@
 
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { Coefficients } from '@/domain/distribution'
+import type { Candle } from '@/domain/history'
 import { change, costNow, holding, prepare, restLimit, SLIPPAGE, targetAtStrikes, volAtPrice, type BookOption, type HeldLeg, type Prepared, type Refusal, type Specs } from '@/domain/orders'
 import { densityLine, formatPrice, lean, middleSlope, movedShareAtOrAbove, peak as sharpened, plotOf, rangeEdges, tilt, priceCurve, reshape, type RangeBin, chanceEitherSide, chanceWithin, formatChance, middlePrice } from '@/domain/ranges'
 
 import { Trade } from './Trade'
 
 const LEFT = 8, RIGHT = 8, TOP = 24, BOTTOM = 51
+const hour = new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 
 /** Metalog's PositionChart over prices: the market's share per range, a curve fitted through it, and the user's own curve. */
 type Props = {
@@ -25,6 +27,8 @@ type Props = {
   past?: string
   /** The market at earlier hours, oldest first, drawn behind the curve and dimmer the older: age runs from 0 (just before) to 1. */
   trail?: readonly { ranges: RangeBin[]; shares: number[]; age: number }[]
+  /** Set to draw a candle per saved hour in place of the curve: the saved hours, the odds as they stand now, the hour on show (null is now), and how a press on a candle moves there. */
+  candles?: { saved: Candle[]; live: Candle | null; at: number | null; onAt: (at: number | null) => void }
   ranges: RangeBin[]
   /** Probability per range. */
   shares: number[]
@@ -58,7 +62,7 @@ export function DistributionChart(props: Props) {
   return <Chart {...props} {...held} onShaping={on => setHeld(on ? { ranges: props.ranges, shares: props.shares, now: props.now, band: props.band } : null)} />
 }
 
-function Chart({ note, hidden, depth, lead, past, trail, ranges, shares, now, band, mine, onMine, book, specs, reprice, forward, years, held: holdings, base, onTraded, onShaping, children }: Props & { onShaping: (on: boolean) => void }) {
+function Chart({ note, hidden, depth, lead, past, trail, candles, ranges, shares, now, band, mine, onMine, book, specs, reprice, forward, years, held: holdings, base, onTraded, onShaping, children }: Props & { onShaping: (on: boolean) => void }) {
   const drag = useRef<{ x: number; y: number; width: number; moved: boolean; armed: boolean; timer?: ReturnType<typeof setTimeout>; from: Coefficients; median: number; grab: 'body' | 'left' | 'right'; at: number; /** The anchor the press landed on, if any. */ on?: 'body' | 'left' | 'right' | 'leftShoulder' | 'rightShoulder' } | null>(null)
   // A finger must rest on the chart for a moment before it shapes the curve, so a swipe still scrolls the page.
   const HOLD_MS = 180
@@ -122,6 +126,8 @@ function Chart({ note, hidden, depth, lead, past, trail, ranges, shares, now, ba
   const trails = useMemo(() => fixed ? (trail ?? []).flatMap(old => { const { line } = plotOf(old.ranges, old.shares, fixed); return line ? [{ line, age: old.age }] : [] }) : [], [trail, fixed])
   // The price under a mouse pointer, to read the chance of ending either side of it.
   const [probe, setProbe] = useState<number | null>(null)
+  // The candle under a mouse, which says its own numbers without being picked.
+  const [over, setOver] = useState<number | null>(null)
   const own = useMemo(() => {
     if (!mine) return null
     const curve = priceCurve(mine)
@@ -210,8 +216,10 @@ function Chart({ note, hidden, depth, lead, past, trail, ranges, shares, now, ba
   const describe = (range: RangeBin) => `${range.label}: ${(shares[ranges.indexOf(range)] * 100).toFixed(1)}%`
   // Bar edges are labeled left to right, skipping any that would sit on the label before it; the last edge always shows.
   const LABEL_SPACE = 64
-  const ticks = edges.reduce<number[]>((kept, edge, index) => {
-    const last = index === edges.length - 1
+  // Past odds are drawn on the live axis, so a strike of theirs beyond it has no place for a label.
+  const within = edges.filter(edge => edge >= low && edge <= high)
+  const ticks = within.reduce<number[]>((kept, edge, index) => {
+    const last = index === within.length - 1
     if (last) while (kept.length && x(edge) - x(kept[kept.length - 1]) < LABEL_SPACE) kept.pop()
     return last || !kept.length || x(edge) - x(kept[kept.length - 1]) >= LABEL_SPACE ? [...kept, edge] : kept
   }, [])
@@ -294,6 +302,26 @@ function Chart({ note, hidden, depth, lead, past, trail, ranges, shares, now, ba
     setShaping(true); onShaping(true)
   }
   const dropKnob = (event: React.PointerEvent<SVGGElement>) => { event.stopPropagation(); handling.current = null; if (picked) setPicked({ anchor: picked.anchor, dx: picked.dx, dy: picked.dy }); release() }
+  // Candles: one slot per saved hour and a last one for now, on a price scale of their own running up the drawing.
+  // The top is kept clear for the slider that sits in the corner.
+  const sticks = candles ? (() => {
+    const all = [...candles.saved, ...(candles.live ? [candles.live] : [])]
+    if (!all.length) return null
+    const lowest = Math.min(...all.map(candle => Math.min(candle.low, candle.spot || candle.low))), highest = Math.max(...all.map(candle => Math.max(candle.high, candle.spot)))
+    const top = TOP + 48, air = (highest - lowest) * .04 || 1, slot = plotWidth / all.length, wide = Math.max(1.5, Math.min(26, slot * .62))
+    const py = (price: number) => round(top + (highest + air - price) / (highest - lowest + 2 * air) * (axis - top))
+    const cx = (index: number) => round(plotLeft + slot * (index + .5))
+    const every = Math.max(1, Math.ceil(84 / slot))
+    return { all, py, cx, wide, every, slot, rungs: [0, 1, 2, 3].map(step => lowest + (highest - lowest) * step / 3), on: (candle: Candle) => candle === candles.live ? candles.at === null : candle.t === candles.at }
+  })() : null
+  const slotAt = (event: { clientX: number; clientY: number }) => sticks ? Math.min(sticks.all.length - 1, Math.max(0, Math.floor((spot(event)[0] - plotLeft) / sticks.slot))) : 0
+  const pick = (event: { clientX: number; clientY: number }) => {
+    if (!sticks || !candles) return
+    const index = slotAt(event)
+    candles.onAt(candles.live && index === sticks.all.length - 1 ? null : sticks.all[index].t)
+  }
+  // The candle under a mouse takes over the chart's one bold reading while it is there.
+  const hovered = sticks && over !== null ? sticks.all[over] ?? null : null
   const steps = (path: { lower: number; upper: number; density: number }[]) =>
     path.map((bucket, index) => `${index ? 'L' : 'M'}${x(bucket.lower)},${y(Math.min(bucket.density, peak))} L${x(bucket.upper)},${y(Math.min(bucket.density, peak))}`).join(' ')
 
@@ -322,8 +350,10 @@ function Chart({ note, hidden, depth, lead, past, trail, ranges, shares, now, ba
     <div className="chart-frame" data-dwell={dwell && !shaping ? 'true' : undefined}
       onPointerMove={() => { setDwell(false); clearTimeout(resting.current); resting.current = setTimeout(() => setDwell(true), 600) }}
       onPointerLeave={() => { setDwell(false); clearTimeout(resting.current) }}>
-      <svg ref={element} className="chart" data-editing={shape ? 'true' : undefined} data-held={held ? 'true' : undefined} viewBox={`0 0 ${width} ${HEIGHT}`} role="img" aria-label="Probability distribution of the price at expiry" tabIndex={0} aria-describedby={descriptionId}
+      <svg ref={element} className="chart" data-editing={shape ? 'true' : undefined} data-held={held ? 'true' : undefined} viewBox={`0 0 ${width} ${HEIGHT}`} role="img" aria-label={sticks ? 'The odds at each saved hour, as candles' : 'Probability distribution of the price at expiry'} tabIndex={0} aria-describedby={descriptionId}
         onPointerDown={event => {
+          // On candles a press or a drag moves through time: the hour under the pointer is the one on show.
+          if (sticks) { if (event.button === 0) { event.currentTarget.setPointerCapture(event.pointerId); pick(event) } return }
           if (event.pointerType === 'touch') {
             fingers.current.set(event.pointerId, { x: event.clientX, y: event.clientY })
             if (fingers.current.size === 2 && shape) { release(); pinch.current = { apart: apart(), from: shape, upright: upright() }; setShaping(true); onShaping(true); return }
@@ -341,8 +371,9 @@ function Chart({ note, hidden, depth, lead, past, trail, ranges, shares, now, ba
           drag.current = start
           event.currentTarget.setPointerCapture(event.pointerId)
         }}
-        onPointerLeave={() => setProbe(null)}
+        onPointerLeave={() => { setProbe(null); setOver(null) }}
         onPointerMove={event => {
+          if (sticks) { if (event.currentTarget.hasPointerCapture(event.pointerId)) pick(event); if (event.pointerType !== 'touch') setOver(slotAt(event)); return }
           if (event.pointerType !== 'touch') {
             const bounds = event.currentTarget.getBoundingClientRect()
             setProbe(clamp(low + ((event.clientX - bounds.left) / bounds.width * width - plotLeft) / plotWidth * span))
@@ -412,6 +443,7 @@ function Chart({ note, hidden, depth, lead, past, trail, ranges, shares, now, ba
         <defs><pattern id={dots} width="7" height="7" patternUnits="userSpaceOnUse">
           <circle cx="2" cy="2" r="1.7" className="dot-a" /><circle cx="5.5" cy="5" r="1.5" className="dot-b" /><circle cx="5" cy="1.5" r=".9" className="dot-c" />
         </pattern></defs>
+        {!sticks && <>
         {bars.map(bar => {
           const left = x(bar.from), right = x(bar.to), top = y(bar.density), inset = right - left > 3 ? 1 : 0
           return <polygon key={bar.range.tierId} className={bar.tail ? 'chart-crowd-bar chart-tail' : 'chart-crowd-bar'} fill={`url(#${dots})`}
@@ -449,7 +481,20 @@ function Chart({ note, hidden, depth, lead, past, trail, ranges, shares, now, ba
           const level = y(Math.min(peak, trade.after![ranges.indexOf(bar.range)] / (bar.to - bar.from)))
           return `${index ? 'L' : 'M'}${x(bar.from)},${level} L${x(bar.to)},${level}`
         }).join(' ')} />}
+        </>}
+        {sticks && <g pointerEvents="none">
+          {sticks.rungs.map(price => <g key={price}><line className="candle-rung" x1={LEFT} x2={width - RIGHT} y1={sticks.py(price)} y2={sticks.py(price)} /><text x={LEFT} y={sticks.py(price) - 5}>{formatPrice(price)}</text></g>)}
+          {sticks.all.map((candle, index) => <g key={candle === candles!.live ? 'now' : candle.t} className="candle" data-on={sticks.on(candle) ? 'true' : undefined} data-over={index === over ? 'true' : undefined}>
+            <line className="candle-wick" x1={sticks.cx(index)} x2={sticks.cx(index)} y1={sticks.py(candle.high)} y2={sticks.py(candle.low)} />
+            <rect className="candle-body" x={round(sticks.cx(index) - sticks.wide / 2)} width={round(sticks.wide)} y={sticks.py(candle.to)} height={Math.max(1, round(sticks.py(candle.from) - sticks.py(candle.to)))} />
+            <line className="candle-middle" x1={round(sticks.cx(index) - sticks.wide / 2)} x2={round(sticks.cx(index) + sticks.wide / 2)} y1={sticks.py(candle.middle)} y2={sticks.py(candle.middle)} />
+          </g>)}
+          {sticks.all.map((candle, index) => (candle === candles!.live || (sticks.all.length - 1 - index) % sticks.every === 0) && <text key={index} x={sticks.cx(index)} y={HEIGHT - 28} textAnchor={sticks.cx(index) < 40 ? 'start' : sticks.cx(index) > width - 40 ? 'end' : 'middle'}>{candle === candles!.live ? 'Now' : hour.format(candle.t * 1000)}</text>)}
+          <path className="candle-spot" d={sticks.all.flatMap((candle, index) => candle.spot > 0 ? [`${sticks.cx(index)},${sticks.py(candle.spot)}`] : []).map((point, index) => `${index ? 'L' : 'M'}${point}`).join(' ')} />
+          <text x={plotLeft + plotWidth / 2} y={HEIGHT - 6} textAnchor="middle">Hour saved (UTC)</text>
+        </g>}
         <line x1={LEFT} x2={width - RIGHT} y1={axis} y2={axis} className="chart-axis" />
+        {!sticks && <>
         {ticks.map(tick => <text key={tick}
           x={x(tick)} y={HEIGHT - 28} textAnchor={x(tick) < 40 ? 'start' : x(tick) > width - 40 ? 'end' : 'middle'}>
           {formatPrice(tick)}
@@ -458,11 +503,13 @@ function Chart({ note, hidden, depth, lead, past, trail, ranges, shares, now, ba
           .map(price => <line key={price} className="chart-even" pointerEvents="none" x1={x(price)} x2={x(price)} y1={axis} y2={TOP} />)}
         {reading ? probe !== null && <line className="chart-probe" pointerEvents="none" x1={x(reading.at)} x2={x(reading.at)} y1={axis} y2={TOP} />
           : <text x={plotLeft + plotWidth / 2} y={HEIGHT - 6} textAnchor="middle">Price at expiry (USD)</text>}
+        </>}
       </svg>
     <div className="distribution-legend">
       {note && <span className="chart-note">{note}</span>}
       {depth && <span className="chart-note">{depth}</span>}
-      {reading && <b className="chart-read">{formatPrice(reading.at)}: {reading.sides.below} below, {reading.sides.above} above{reading.mineAbove !== undefined && `. You say ${formatChance(reading.mineAbove)} above`}</b>}
+      {hovered ? <b className="chart-read">{hovered === candles?.live ? 'Now' : `${hour.format(hovered.t * 1000)} UTC`}: {hovered.spot > 0 && `price ${formatPrice(hovered.spot)}, `}even odds at {formatPrice(hovered.middle)}</b> : reading && <b className="chart-read">{formatPrice(reading.at)}: {reading.sides.below} below, {reading.sides.above} above{reading.mineAbove !== undefined && `. You say ${formatChance(reading.mineAbove)} above`}</b>}
+      {sticks ? <><span className="distribution-body">Middle half of the odds</span><span className="distribution-wick">All but 1 in 10 each way</span><span className="distribution-spot">Price then</span></> : <>
       <span className="distribution-crowd">Market</span>
       {trails.length > 0 && <span className="distribution-trail">Market earlier</span>}
       {bars.some(bar => bar.tail) && <span className="distribution-tail">Past the last strike</span>}
@@ -472,6 +519,7 @@ function Chart({ note, hidden, depth, lead, past, trail, ranges, shares, now, ba
       {/* A tail with no curve to shape it has no bar, so its share is stated here instead of dropped. */}
       {ranges.filter(range => (range.lower === null || range.upper === null) && !bars.some(bar => bar.range === range))
         .map(range => <span key={range.tierId}>{describe(range)}</span>)}
+      </>}
     </div>
     </div>
     </div>

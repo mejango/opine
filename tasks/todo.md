@@ -192,3 +192,21 @@ Found: production's first saved hour is 15:00 UTC on 7 Dec, and the last deploy 
 - [x] Checks and preview to jango, who asked for the footer line to go and for the site's own tree in place of the fetched emoji; both done, and nothing is fetched to draw the picture
 
 Review so far: the renderer draws the dotted bars from an embedded SVG; the static picture beside the page does not override the page's own; a market page serves `og:image` and `twitter:image` at `/api/og`, the cover and all-dates page keep the static one; an unknown asset redirects to the static picture. Looked at for BTC and HYPE.
+
+## The time slider drawn as candles (2026-12-08)
+
+## Plan refinement
+
+- **Objective:** On a market page the time slider's track becomes a strip of candles under the chart, one per saved hour: body the middle half of the odds, wicks 10% to 90%, a tick at even odds, a line for the asset's price. Press, drag and keys move through time as they do now; no control is added. Cover pages keep the plain slider. Tried locally by jango before anything ships.
+- **System fit:** Evidence (the saved hours already loaded by `TimeBar`) → rule (`candleOf` in `src/domain/history.ts`, from the same fitted curve the chart draws) → page state (`src/lib/past.ts`, unchanged) → display (`TimeBar` draws the strip; `DistributionChart` gives it a place under the drawing). Orders and the fee branch are untouched.
+- **Reuse and simplicity:** The native range input stays and does the scrubbing, laid unseen over the strip, so keyboard and screen readers keep working. The 24h, 3d, 7d choice sets the strip's span as well as the trail. The top-left slot in the chart and the price label's dodge around it are removed.
+- **Evidence and unknowns:** jango placed the slider in the top left on purpose two days ago; this moves it, so it is his to accept or reject by feel. Unknown: how 168 candles read at phone width.
+- **Verification:** A vitest case for `candleOf`; `npm run check`; in the browser: strip drawn, press and drag move the time, the hour on show is marked, Play walks the strip, span buttons resize it, a drag on the curve still draws, phone width, the hidden-chart view still has a time control.
+- **Resource budget:** One session, five files, local only. Replan if the native input cannot be made to map one slot per candle.
+
+- [x] `candleOf` and test
+- [x] Strip in `TimeBar`, placed under the chart
+- [x] Browser: press, drag, keys to live, Play, span buttons, drawing, hidden view keeps a slider, phone width. Local only, for jango to try
+
+Changed course the same day (jango: "the thinner the view is the less value it has", then "do option 2"): the strip is dropped and the slider is back where it was. The candles are a second drawing of the main chart, switched by a `Candles` button beside the trail's spans: a candle per saved hour over the chosen span plus one for now, a press or drag on them moves the time, the slider and Play still work, and the curve cannot be drawn until switching back. Checked in the browser at desktop and phone width. Local only.
+Shipped form (jango's rulings while trying it, 2026-12-08): the top line is `Mode: graph`, the underlined word toggling to `candles`. The slider and `Live` show in graph mode only; candles keep `24h 3d 7d`. Play is removed. The word "Trail" is removed, its buttons kept. A hovered candle takes over the bold reading with its time, price then and even-odds price.

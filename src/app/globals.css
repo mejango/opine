@@ -97,6 +97,18 @@ footer { display: flex; gap: 24px; border-top: 1px solid var(--line); padding-bl
 .chart polygon:focus-visible { stroke: var(--ink); stroke-width: 2; }
 .chart-crowd-curve { stroke: var(--cta); stroke-width: 2.2; fill: none; }
 .chart-mine-curve { stroke: var(--blue); stroke-width: 2.8; fill: none; }
+/* The odds as a candle per saved hour: the hour on show is solid, the rest stand back. */
+.candle { opacity: .5; } .candle[data-over] { opacity: .78; } .candle[data-on] { opacity: 1; }
+svg.chart:has(.candle) { cursor: pointer; }
+.candle-wick { stroke: var(--cta); stroke-width: 1.5; }
+.candle-body { fill: var(--accent); }
+.candle-middle { stroke: var(--paper); stroke-width: 2; }
+.candle-spot { fill: none; stroke: var(--blue); stroke-width: 1.8; }
+.candle-rung { stroke: var(--line); stroke-opacity: .7; }
+.distribution-body, .distribution-wick, .distribution-spot { display: inline-flex; align-items: center; gap: 6px; }
+.distribution-body::before { content: ''; width: 10px; height: 12px; background: var(--accent); }
+.distribution-wick::before { content: ''; height: 14px; border-left: 1.5px solid var(--cta); }
+.distribution-spot::before { content: ''; width: 20px; border-top: 2px solid var(--blue); }
 /* The market's curve at earlier hours: thinner, and fainter the older. */
 .chart-trail { stroke: var(--cta); stroke-width: 1.4; fill: none; }
 /* Where the curve is held by, and the handle through the one picked. */
@@ -355,11 +367,12 @@ body:has(.cover) main { padding-top: 0; }
 .time-bar button { padding: 0; border: 0; background: none; cursor: pointer; font: inherit; color: var(--muted); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
 .time-bar button[aria-pressed="true"] { color: var(--accent); font-weight: 650; text-decoration: none; cursor: default; }
 .time-bar button[aria-pressed="true"]::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: var(--accent); vertical-align: 1px; }
-/* Under the slider: play the span through, and how far back the earlier curves reach. */
+/* Under the slider: how far back the earlier curves reach. */
 .time-bar { flex-wrap: wrap; row-gap: 2px; }
 .time-more, .time-more > span { display: flex; align-items: center; gap: 10px; }
 .time-more { flex: 0 0 100%; gap: 18px; }
-.time-more button[aria-pressed="true"]::before { content: none; }
+.time-view { flex: 0 0 100%; display: flex; gap: 5px; }
+:is(.time-more, .time-view) button[aria-pressed="true"]::before { content: none; }
 .cover-card[data-absent] { opacity: .35; }
 /* On the chart the slider sits in its top left corner, level with the notes in the top right. */
 .chart-lead .time-bar { margin: 0 0 10px; }

@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs'
-import { drawable, snapAt, snapOf, thin, trailOf } from '@/domain/history'
+import { candleOf, drawable, snapAt, snapOf, thin, trailOf } from '@/domain/history'
 import { describe, expect, it, vi } from 'vitest'
 import { cached } from '@/lib/derive'
 import { worstAtExpiry, change, costNow, partOf, decompose, holding, prepare, sharesFromHeld, SLIPPAGE, targetAtStrikes, volAtPrice, type BookOption, type HeldLeg, type Knot } from '@/domain/orders'
@@ -153,6 +153,14 @@ describe('a live Derive chain (ETH, 25 Dec 2026, read 2026-12-04)', () => {
     // The six hours before hour 7, at most three of them: the moment's own reading and anything later are left out.
     expect(trailOf(run, 7 * 3600, 6, 3).map(each => [each.snap.t / 3600, each.age])).toEqual([[2, 5 / 6], [4, 3 / 6], [6, 1 / 6]])
     expect(trailOf(run, 0, 6)).toEqual([])
+    // A candle's prices run in order and sit where the saved shares put those odds.
+    const candle = candleOf(snap)!, below = (price: number) => 1 - shareAtOrAbove(back.ranges, back.shares, price)
+    expect([candle.low, candle.from, candle.middle, candle.to, candle.high]).toEqual([...[candle.low, candle.from, candle.middle, candle.to, candle.high]].sort((a, b) => a - b))
+    expect(below(candle.middle)).toBeGreaterThan(.4)
+    expect(below(candle.middle)).toBeLessThan(.6)
+    expect(below(candle.low)).toBeLessThan(.2)
+    expect(below(candle.high)).toBeGreaterThan(.8)
+    expect(candle.spot).toBe(1500)
     expect(thin(run, 100)).toHaveLength(10)
   })
 

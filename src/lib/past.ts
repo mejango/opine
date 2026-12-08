@@ -1,15 +1,15 @@
 'use client'
 
 import { useMemo, useSyncExternalStore } from 'react'
-import { drawable, snapAt, trailOf, type Snap } from '@/domain/history'
+import { candleOf, drawable, snapAt, trailOf, type Snap } from '@/domain/history'
 
 /** How far back the chart can show earlier curves behind the one on show, in hours. 0 shows none. */
 export const TRAILS = [[24, '24h'], [72, '3d'], [168, '7d'], [0, 'Off']] as const
 const SAVED = 'opine.trail'
 
 // The moment the page is showing: null is live. One for the whole page, so the chart and its cards move through time together.
-type State = { at: number | null; series: Record<string, Snap[]>; trail: number }
-const EMPTY: State = { at: null, series: {}, trail: 24 }
+type State = { at: number | null; series: Record<string, Snap[]>; trail: number; /** What the chart draws: the odds as a curve over prices, or as a candle per saved hour. */ view: 'curve' | 'candles' }
+const EMPTY: State = { at: null, series: {}, trail: 24, view: 'curve' }
 let state = EMPTY
 // The span of earlier curves is the person's own choice, kept by their browser.
 if (typeof window !== 'undefined') {
@@ -47,4 +47,14 @@ export function useTrail(key?: string) {
     const end = at ?? Math.max(...snaps.map(snap => snap.t)) + 1
     return trailOf(snaps, end, trail).map(({ snap, age }) => ({ ...drawable(snap), age }))
   }, [at, series, trail, key])
+}
+
+/** While the chart shows candles: a market's saved hours as candles, oldest first, over the span chosen for the earlier curves (a day when those are off). Null while it shows the curve. */
+export function useCandles(key?: string) {
+  const { series, trail, view } = usePastState()
+  return useMemo(() => {
+    if (view !== 'candles') return null
+    const saved = key ? series[key] ?? [] : [], newest = Math.max(...saved.map(snap => snap.t))
+    return saved.filter(snap => snap.t >= newest - (trail || 24) * 3600).sort((a, b) => a.t - b.t).flatMap(snap => candleOf(snap) ?? [])
+  }, [series, trail, view, key])
 }

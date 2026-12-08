@@ -1,4 +1,4 @@
-import { rangeEdges, rangesFromBoundaries, type RangeBin } from './ranges'
+import { fitShares, priceCurve, rangeEdges, rangesFromBoundaries, type RangeBin } from './ranges'
 
 /** One saved reading of a market's odds: the hour it was taken (seconds), the asset's price then, and the chance per price range. */
 export type Snap = { t: number; spot: number; edges: number[]; shares: number[] }
@@ -30,3 +30,17 @@ export function trailOf(snaps: readonly Snap[], end: number, hours: number, most
   const span = hours * 3600
   return thin(snaps.filter(snap => snap.t < end && snap.t >= end - span).sort((a, b) => a.t - b.t), most).map(snap => ({ snap, age: (end - snap.t) / span }))
 }
+
+/** A saved reading as a candle: the asset's price then, and the prices the odds put 10, 25, 50, 75 and 90 in 100 below. */
+export type Candle = { t: number; spot: number; low: number; from: number; middle: number; to: number; high: number }
+
+/** The candle of a market's odds at a moment, from the same fitted curve the chart draws. Null when no curve fits them. */
+export function candleFrom(t: number, spot: number, ranges: readonly RangeBin[], shares: readonly number[]): Candle | null {
+  const fit = fitShares(ranges, shares)
+  if (!fit) return null
+  const curve = priceCurve(fit)
+  return { t, spot, low: curve.quantile(.1), from: curve.quantile(.25), middle: curve.quantile(.5), to: curve.quantile(.75), high: curve.quantile(.9) }
+}
+
+/** The candle of a saved reading. */
+export const candleOf = (snap: Snap): Candle | null => { const { ranges, shares } = drawable(snap); return candleFrom(snap.t, snap.spot, ranges, shares) }
