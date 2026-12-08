@@ -208,6 +208,12 @@ export const withdrawUsdc = (signer: Signer, subaccountId: number, amount: numbe
   })
 })
 
+/**
+ * Opine's referral code on Derive, sent with every order so Derive counts the trade as Opine's. It is registered on
+ * mainnet only (`public/get_all_referral_codes`), so testnet orders go without one.
+ */
+const REFERRAL = NETWORK === 'mainnet' ? 'opine' : undefined
+
 export type OrderLeg = { instrument: string; side: 'buy' | 'sell'; amount: number; price: number }
 const text = (value: number) => value.toLocaleString('en-US', { useGrouping: false, maximumFractionDigits: 8 })
 
@@ -222,7 +228,9 @@ const legsAsked = (legs: readonly OrderLeg[]) => legs.map(leg => ({ instrumentNa
  */
 export async function ask(client: DeriveClient, subaccountId: number, legs: readonly OrderLeg[], ceiling?: number, waitMs = 12_000): Promise<Quote | { refused: string } | null> {
   const asked = legsAsked(legs)
-  const rfq = await client.rfq.sendRfq({ subaccountId, legs: asked, label: 'opine', ...(ceiling === undefined ? {} : { maxTotalCost: ceiling.toFixed(2) }) })
+  // Sent as Derive's own message, not through the SDK's `sendRfq`, which has no place for the referral code.
+  const rfq = await call<{ rfq_id: string }>(client, 'private/send_rfq', { subaccount_id: subaccountId, label: 'opine', referral_code: REFERRAL, max_total_cost: ceiling?.toFixed(2),
+    legs: asked.map(leg => ({ instrument_name: leg.instrumentName, amount: leg.amount, direction: leg.direction })) })
   for (const until = Date.now() + waitMs; Date.now() < until; await new Promise(resolve => setTimeout(resolve, 1_000))) {
     const best = await client.rfq.getBestQuote({ subaccountId, rfqId: rfq.rfq_id, direction: 'buy', legs: asked })
     if (!best.best_quote) continue
@@ -243,7 +251,9 @@ export const withdraw = (client: DeriveClient, subaccountId: number, rfqId: stri
 /** Fills a quote from `ask`: every leg, or nothing. Returns the fee Derive charged. */
 export async function fill(client: DeriveClient, subaccountId: number, quote: Quote): Promise<number> {
   // The signature runs the SDK's hour (Derive refuses shorter ones here). A key is renewed at sign-in when it has under a day left, so it outlives the signature.
-  const done = await client.rfq.executeQuote({ subaccountId, quote: quote.quote as never, maxFee: quote.maxFee, enableTakerProtection: true, label: 'opine' })
+  // The SDK signs the fill; the referral code, which is not part of what is signed, is added to the message it built.
+  const signed = await (client.rfq as unknown as { buildExecutePayload: (params: object) => Promise<object> }).buildExecutePayload({ subaccountId, quote: quote.quote, maxFee: quote.maxFee, enableTakerProtection: true, label: 'opine' })
+  const done = await call(client, 'private/execute_quote', { ...signed, referral_code: REFERRAL })
   const charged = Number((done as { fee?: string }).fee)
   return Number.isFinite(charged) ? charged : quote.fee
 }
@@ -262,7 +272,7 @@ export async function rest(client: DeriveClient, subaccountId: number, legs: rea
   const label = `opine-${Date.now().toString(36)}`
   try {
     for (const leg of legs) await client.orders.place({ subaccountId, instrumentName: leg.instrument, direction: leg.side, amount: text(leg.amount),
-      limitPrice: leg.price.toFixed(Math.max(0, Math.ceil(-Math.log10(tick)))), orderType: 'limit', timeInForce: 'post_only', label,
+      limitPrice: leg.price.toFixed(Math.max(0, Math.ceil(-Math.log10(tick)))), orderType: 'limit', timeInForce: 'post_only', label, referralCode: REFERRAL,
       // The fee allowance is the SDK's: Derive refuses a resting order whose allowance is under its own buffer rule, and charges its normal fee whatever the allowance.
       // Derive cancels an order when its signature expires, and the SDK's default is five minutes. A resting order waits until its option settles, or until the key that signed it ends.
       signatureExpirySec: Math.min(settles(leg.instrument), keyEndsAt - 60) })

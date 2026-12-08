@@ -134,7 +134,8 @@ Nothing is signed or sent. The page turns the drawn shape and the amount into th
 - [x] Codex gpt-6.1-sol, two adversarial passes on the money code (2026-12-04). Fixed: fee allowance held inside the Take ceiling; close fee held to 1.5 times the estimate so "at least" is a floor; account-switch guard on the connection; no trade sent on its own after a deposit; close checks holdings against the quoted snapshot; options-only holdings; fractional strikes; key renewed when under a day is left; Disconnect does not bring back an ended key; withdrawal uses the account's own manager; the charged fee is reported. Tried and dropped: a tighter fee cap on resting orders and a short execution signature (Derive refuses both).
 - [ ] Accepted for now, jango to rule: the trading key cannot be rotated (one fixed key per wallet because of Derive's six-key cap), so a copy stolen from a browser works again whenever the owner next allows the key. Two tabs can still race a close between the re-check and the fill.
 - [x] Hover on both charts reads the chance of ending below and above the pointed price (`chanceEitherSide` in `src/domain/ranges.ts`); tagline "What do we think?".
-- [ ] Fee 2.5% (jango), needs our Derive referral code
+- [x] Referral code `opine` (jango, 2026-12-08; registered on mainnet only) sent with resting orders, quote requests and fills in `src/lib/account.ts`. Not yet seen on a real trade: testnet has no such code and the throwaway testnet key is gone.
+- [ ] Fee 2.5% (jango): not charged yet. Needs a ruling on what it is 2.5% of, then Derive's `extra_fee` on the order and the quote request, shown in the fees and held inside the amount
 - [ ] jango: real wallet on testnet at port 3022, then one small mainnet trade before the flag goes on
 
 ## Change a held position from the chart (2026-12-04)
