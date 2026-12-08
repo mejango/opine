@@ -21,6 +21,10 @@ export function until(at: number, nowMs: number): string {
 }
 /** The server's clock, read once per render of a server component, which renders once. */
 export const serverNow = () => Date.now()
+/** The date a market page opens on: the one asked for, else the first at least a week out (nearer ones are mostly today's noise), else the last. */
+export const chooseExpiry = (expiries: readonly Expiry[], wanted: string | undefined, nowMs: number): Expiry | undefined =>
+  expiries.find(item => item.date === wanted) ?? expiries.find(item => item.at - nowMs / 1000 >= 7 * 24 * 60 * 60) ?? expiries.at(-1)
+
 export const fullDay = new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short', year: 'numeric' })
 
 /** The ticker fields this app reads. Derive sends numbers as strings. */

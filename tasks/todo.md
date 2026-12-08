@@ -174,3 +174,21 @@ Found: production's first saved hour is 15:00 UTC on 7 Dec, and the last deploy 
 - [x] `src/lib/history.ts` writes to the Railway volume when one is attached (`RAILWAY_VOLUME_MOUNT_PATH`), and logs an error on Railway when none is
 - [x] jango attached a volume to the service in Railway
 - [x] Pushed `2b14f48`; the 19:00 and 20:00 UTC readings were still served after the next deploy (`d7ba4ef`, the trail)
+
+## A share image per market (2026-12-08)
+
+## Plan refinement
+
+- **Objective:** A link to an asset and date page previews as that market's own picture: the question, the curve with its dotted bars, the earlier curves faint behind it, the price now and the even-odds price. The cover and the all-dates page keep the present static picture. jango sees a preview before anything is pushed.
+- **System fit:** Evidence (Derive tickers through `src/lib/derive.ts`, the hourly record through `src/lib/history.ts`) → rule (`impliedDistribution`, `plotOf`, `trailOf`, all existing) → display (a new image route, `src/app/api/og/route.tsx`, and `generateMetadata` on the page pointing at it). Orders, account and the page's own chart are untouched.
+- **Reuse and simplicity:** Next's bundled `ImageResponse`; the chart is the same `plotOf` output drawn as one SVG, with text laid over it. The rule that picks a date when none is named moves to one shared function used by the page and the image. One new dependency, the Alegreya font files (OFL), because the site's headline face is a system font a server does not have.
+- **Evidence and unknowns:** Unknown until tried: whether the renderer draws SVG patterns inside an embedded SVG, whether the static `opengraph-image.png` beside the page overrides the page's own image, and how the tree emoji is drawn without a network fetch.
+- **Verification:** The image fetched locally for BTC and for a small-priced asset and looked at; the page's `og:image` tag read from the served HTML for a market, the cover and the all-dates page; an unknown asset falls back to the static picture; `npm run check`.
+- **Resource budget:** One session, one route, a few lines in the page. Replan if the renderer cannot draw the dotted bars.
+
+- [x] Shared date choice, no behaviour change
+- [x] Image route
+- [x] Page metadata
+- [x] Checks and preview to jango, who asked for the footer line to go and for the site's own tree in place of the fetched emoji; both done, and nothing is fetched to draw the picture
+
+Review so far: the renderer draws the dotted bars from an embedded SVG; the static picture beside the page does not override the page's own; a market page serves `og:image` and `twitter:image` at `/api/og`, the cover and all-dates page keep the static one; an unknown asset redirects to the static picture. Looked at for BTC and HYPE.

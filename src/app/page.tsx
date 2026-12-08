@@ -3,9 +3,9 @@ import { AssetDates, Cover, Dates } from '@/components/Cover'
 import { CoverGhost, MarketGhost } from '@/components/Ghosts'
 import { Market } from '@/components/Market'
 import { listAssets, readAsset, readTickers } from '@/lib/derive'
-import { serverNow } from '@/lib/derive-wire'
+import type { Metadata } from 'next'
+import { chooseExpiry, serverNow } from '@/lib/derive-wire'
 
-const WEEK = 7 * 24 * 60 * 60
 const message = (error: unknown) => error instanceof Error ? error.message : 'Derive could not be read.'
 
 /** Reads as far as it can: a failure part way still leaves the choices already read on the page. */
@@ -17,9 +17,7 @@ async function load(wanted: { asset?: string; expiry?: string }) {
     try {
       const { expiries, specs } = await readAsset(asset)
       if (!expiries.length) throw new Error(`Derive lists no ${asset} option dates right now.`)
-      // Default to the first date at least a week out: nearer ones are mostly today's noise.
-      const expiry = expiries.find(item => item.date === wanted.expiry)
-        ?? expiries.find(item => item.at - Date.now() / 1000 >= WEEK) ?? expiries.at(-1)!
+      const expiry = chooseExpiry(expiries, wanted.expiry, Date.now())!
       try {
         return { assets, asset, expiries, expiry, specs, tickers: await readTickers(asset, expiry) }
       } catch (error) {
@@ -31,6 +29,17 @@ async function load(wanted: { asset?: string; expiry?: string }) {
   } catch (error) {
     return { error: message(error) }
   }
+}
+
+/** A market's link previews as that market's own picture; the cover and an asset's dates keep the site's. */
+export async function generateMetadata({ searchParams }: { searchParams: Promise<{ asset?: string; expiry?: string }> }): Promise<Metadata> {
+  const { asset, expiry } = await searchParams
+  if (!asset || !/^[A-Z0-9]{1,12}$/.test(asset) || expiry === 'all') return {}
+  const date = expiry && /^\d{8}$/.test(expiry) ? `&expiry=${expiry}` : ''
+  // The hour is part of the address, so a link shared later is drawn again and not served from a preview kept since.
+  const image = { url: `/api/og?asset=${asset}${date}&h=${Math.floor(Date.now() / 3_600_000)}`, width: 1200, height: 630, alt: `Where option prices say ${asset} will be` }
+  const title = `Where will ${asset} be? Opine`
+  return { title, openGraph: { title, siteName: 'Opine', type: 'website', images: [image] }, twitter: { card: 'summary_large_image', images: [image] } }
 }
 
 export default async function HomePage({ searchParams }: { searchParams: Promise<{ asset?: string; expiry?: string }> }) {
