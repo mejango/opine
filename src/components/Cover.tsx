@@ -62,8 +62,7 @@ export async function Cover({ wanted }: { wanted?: string }) {
   if (!expiry) return <p className="error" role="alert">{error}</p>
   const now = serverNow()
   return <>
-    {pinned.length > 0 && <section className="pinned">
-      <h2 className="cover-date">Pinned</h2>
+    {pinned.length > 0 && <section className="pinned" aria-label="Pinned">
       <CoverCards pinned cards={pinned.map(({ asset, expiry, tickers }) => ({ past: `${asset}-${expiry.date}`, id: `pin-${asset}-${expiry.date}`, title: asset, note: `In ${until(expiry.at, now)}, ${fullDay.format(expiry.at * 1000)}`, href: `/?asset=${asset}&expiry=${expiry.date}`, prefix: `${asset}-${expiry.date}-`, at: expiry.at, tickers }))} />
     </section>}
     <h2 className="cover-date">Where will prices be in{' '}
