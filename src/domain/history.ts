@@ -44,3 +44,6 @@ export function candleFrom(t: number, spot: number, ranges: readonly RangeBin[],
 
 /** The candle of a saved reading. */
 export const candleOf = (snap: Snap): Candle | null => { const { ranges, shares } = drawable(snap); return candleFrom(snap.t, snap.spot, ranges, shares) }
+
+/** How strongly an earlier curve is drawn: the newest faint, the oldest nearly gone. `age` runs from 0 (newest) to 1. */
+export const trailOpacity = (age: number) => Math.round((.05 + .27 * (1 - age)) * 100) / 100

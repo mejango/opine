@@ -280,6 +280,7 @@ body:has(.cover) main { padding-top: 0; }
 .mini { display: block; width: 100%; height: auto; }
 .mini text { font-size: 11px; fill: var(--muted); font-variant-numeric: tabular-nums; }
 .mini .chart-crowd-curve { stroke-width: 2; stroke-linejoin: round; }
+.mini .chart-trail { stroke-width: 1; stroke-linejoin: round; }
 .mini-now { stroke: var(--accent); stroke-width: 1.5; }
 .mini-probe, .chart-probe { stroke: var(--ink); stroke-opacity: .5; stroke-width: 1; }
 .chart-even { stroke: var(--win); stroke-opacity: .8; stroke-width: 1; stroke-dasharray: 3 4; vector-effect: non-scaling-stroke; }

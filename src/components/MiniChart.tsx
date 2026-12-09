@@ -2,12 +2,14 @@
 
 import { useMemo, useState } from 'react'
 import { chanceEitherSide, formatPrice, plotOf, type RangeBin } from '@/domain/ranges'
+import { trailOpacity } from '@/domain/history'
 
 const WIDTH = 320, HEIGHT = 150, TOP = 18, AXIS = 126
 
 /** The market's shape at a glance: the big chart's bars and curve, small. Under the pointer it reads the chance of ending either side of that price. */
-export function MiniChart({ id, ranges, shares, now, priced, frame }: { id: string; ranges: readonly RangeBin[]; shares: readonly number[]; now?: number; /** Print the price now above its line. */ priced?: boolean; /** A price axis shared with the charts beside it. */ frame?: { low: number; high: number } }) {
+export function MiniChart({ id, ranges, shares, now, priced, frame, trail }: { id: string; ranges: readonly RangeBin[]; shares: readonly number[]; now?: number; /** Print the price now above its line. */ priced?: boolean; /** A price axis shared with the charts beside it. */ frame?: { low: number; high: number }; /** The market's earlier curves, drawn faintly behind this one. */ trail?: readonly { ranges: readonly RangeBin[]; shares: readonly number[]; age: number }[] }) {
   const { low, high, bars, line, curve, marketPeak } = useMemo(() => plotOf(ranges, shares, frame), [ranges, shares, frame])
+  const trails = useMemo(() => (trail ?? []).flatMap(old => { const { line } = plotOf(old.ranges, old.shares, { low, high }); return line ? [{ line, age: old.age }] : [] }), [trail, low, high])
   const [probe, setProbe] = useState<number | null>(null)
   const sides = probe !== null && curve ? chanceEitherSide(ranges, shares, curve, probe) : null
   const x = (value: number) => Math.round((value - low) / (high - low) * WIDTH * 10) / 10
@@ -24,6 +26,7 @@ export function MiniChart({ id, ranges, shares, now, priced, frame }: { id: stri
       <line className="mini-now" x1={x(now)} x2={x(now)} y1={AXIS} y2={TOP} />
       {priced && <text className="mini-spot" x={x(now)} y={TOP - 6} textAnchor={x(now) < 40 ? 'start' : x(now) > WIDTH - 40 ? 'end' : 'middle'}>{formatPrice(now)}</text>}
     </>}
+    {trails.map(old => <path key={old.age} className="chart-trail" strokeOpacity={trailOpacity(old.age)} d={old.line.map((bucket, index) => `${index ? 'L' : 'M'}${x((bucket.lower + bucket.upper) / 2)},${y(bucket.density)}`).join(' ')} />)}
     {line && <path className="chart-crowd-curve" d={line.map((bucket, index) => `${index ? 'L' : 'M'}${x((bucket.lower + bucket.upper) / 2)},${y(bucket.density)}`).join(' ')} />}
     <line className="chart-axis" x1="0" x2={WIDTH} y1={AXIS} y2={AXIS} />
     {probe !== null && sides ? <>

@@ -2,7 +2,7 @@
 
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { Coefficients } from '@/domain/distribution'
-import type { Candle } from '@/domain/history'
+import { trailOpacity, type Candle } from '@/domain/history'
 import { change, costNow, expectedPnl, holding, prepare, worthTaking, restLimit, SLIPPAGE, targetAtStrikes, volAtPrice, type BookOption, type HeldLeg, type Prepared, type Refusal, type Specs } from '@/domain/orders'
 import { densityLine, encodeCurve, formatPrice, lean, middleSlope, movedShareAtOrAbove, peak as sharpened, plotOf, rangeEdges, tilt, priceCurve, reshape, type RangeBin, chanceEitherSide, chanceWithin, formatChance, middlePrice } from '@/domain/ranges'
 
@@ -492,7 +492,7 @@ function Chart({ note, hidden, depth, lead, past, trail, candles, ranges, shares
             <text x={under ? clear : at} y={plotTop - 8} textAnchor={under ? 'start' : anchor}>{past ? 'Then' : 'Now'} {formatPrice(now)}</text>
           </g>
         })()}
-        {trails.map(old => <path key={old.age} className="chart-trail" pointerEvents="none" strokeOpacity={round(.05 + .27 * (1 - old.age))} d={steps(old.line)} />)}
+        {trails.map(old => <path key={old.age} className="chart-trail" pointerEvents="none" strokeOpacity={trailOpacity(old.age)} d={steps(old.line)} />)}
         {line && <path className="chart-crowd-curve" pointerEvents="none" d={steps(line)} />}
         {own && <path className="chart-mine-curve" pointerEvents="none" d={steps(own.line)} />}
         {anchors && (['left', 'leftShoulder', 'body', 'rightShoulder', 'right'] as const).map(name => <circle key={name} className="chart-anchor" pointerEvents="none" cx={anchors[name].x} cy={anchors[name].y} r={hoveredAnchor === name ? 6.5 : 5}
