@@ -237,10 +237,6 @@ svg.chart:has(.candle) { cursor: pointer; }
 .distribution-legend { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 18px; margin-block: 6px 10px; color: var(--muted); font-size: 12px; }
 .distribution-crowd, .distribution-tail, .distribution-band, .distribution-mine, .distribution-trail { display: inline-flex; align-items: center; gap: 6px; }
 .distribution-band::before { content: ''; width: 14px; height: 10px; background: #2a234233; }
-.distribution-costly { display: inline-flex; align-items: center; gap: 6px; }
-.distribution-costly::before { content: ''; width: 14px; height: 10px; background: repeating-linear-gradient(45deg, var(--paper) 0 3px, var(--ink) 3px 4px); opacity: .7; }
-.costly-wash { fill: var(--paper); opacity: .8; }
-.costly-line { stroke: var(--ink); stroke-width: 1.6; }
 .distribution-mine::before { content: ''; width: 20px; border-top: 3px solid var(--blue); }
 .distribution-trail::before { content: ''; width: 20px; border-top: 1.4px solid color-mix(in srgb, var(--cta) 30%, transparent); }
 .distribution-after { display: inline-flex; align-items: center; gap: 6px; }

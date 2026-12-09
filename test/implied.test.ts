@@ -2,7 +2,7 @@ import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { candleOf, drawable, snapAt, snapOf, thin, trailOf } from '@/domain/history'
 import { describe, expect, it, vi } from 'vitest'
 import { cached } from '@/lib/derive'
-import { worstAtExpiry, change, costNow, expectedPnl, expectedPayoff, partOf, decompose, holding, prepare, pickTrade, entryCosts, withRegion, regionOf, worthTaking, sharesFromHeld, SLIPPAGE, targetAtStrikes, volAtPrice, type BookOption, type HeldLeg, type Knot, type Prepared } from '@/domain/orders'
+import { worstAtExpiry, change, costNow, expectedPnl, expectedPayoff, partOf, decompose, holding, prepare, pickTrade, withRegion, regionOf, worthTaking, sharesFromHeld, SLIPPAGE, targetAtStrikes, volAtPrice, type BookOption, type HeldLeg, type Knot, type Prepared } from '@/domain/orders'
 import { accountFor, ask, canTakeBook, freeMargin, take } from '@/lib/account'
 import { errorText } from '@/lib/errors'
 import { byOrderliness, impliedDistribution, normalCdf, sharesWithBids, type OptionQuote } from '@/domain/implied'
@@ -633,15 +633,6 @@ describe('account and errors', () => {
     const column = pick({ from: up, to: listed[listed.indexOf(up) + 1] }) as Prepared
     expect(column.legs.length).toBeGreaterThan(1)
     expect(column.pnl(listed.at(-1)!)).toBeLessThan(0)
-    // Every column says what a click there gives up on the way in: more far from the price than near it, never more than all.
-    const costs = entryCosts({ strikes: listed, book: chain.quotes, specs, spot: chain.spot, amount: 100, mode: 'take' })
-    // One entry a column, and the column holding the price now split there, since a click either side of it picks a different option.
-    expect(costs).toHaveLength(listed.length + 2)
-    expect(costs.some(column => column.to === chain.spot) && costs.some(column => column.from === chain.spot)).toBe(true)
-    const near = costs.find(column => column.from === up)!, far = costs.at(-1)!
-    expect(near.lost).toBeGreaterThan(0)
-    expect(near.lost).toBeLessThan(far.lost)
-    expect(Math.max(...costs.map(column => column.lost))).toBeLessThanOrEqual(1)
     // Both ends picked: one option each, the amount split between them, winning on a big move either way.
     const tails = pick([{ from: null, to: down }, { from: up, to: null }]) as Prepared
     expect(tails.legs.map(leg => [leg.side, leg.option.type, leg.option.strike])).toEqual([['buy', 'P', down], ['buy', 'C', up]])

@@ -3,7 +3,7 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { Coefficients } from '@/domain/distribution'
 import { trailOpacity, type Candle } from '@/domain/history'
-import { change, costNow, expectedPnl, holding, prepare, pickTrade, entryCosts, regionOf, withRegion, worthTaking, restLimit, SLIPPAGE, targetAtStrikes, volAtPrice, type BookOption, type HeldLeg, type Prepared, type Refusal, type Specs , type Region } from '@/domain/orders'
+import { change, costNow, expectedPnl, holding, prepare, pickTrade, regionOf, withRegion, worthTaking, restLimit, SLIPPAGE, targetAtStrikes, volAtPrice, type BookOption, type HeldLeg, type Prepared, type Refusal, type Specs , type Region } from '@/domain/orders'
 import { densityLine, liftedCurve, liftedLine, shareWithin, levelled, NUDGE, type Lift, encodeCurve, formatPrice, lean, middleSlope, movedShareAtOrAbove, peak as sharpened, plotOf, rangeEdges, tilt, priceCurve, reshape, type RangeBin, chanceEitherSide, chanceWithin, formatChance, middlePrice } from '@/domain/ranges'
 
 import { Trade } from './Trade'
@@ -194,8 +194,6 @@ function Chart({ note, hidden, depth, lead, past, trail, candles, ranges, shares
   const [gripping, setGripping] = useState(false)
   const canPick = !!onMine && !changing && !past && !candles
   const ranging = canPick && regions.length > 0
-  // Where a bet of this amount would give up much of itself to fees and a thin book the moment it is placed.
-  const costly = useMemo(() => canPick && book && specs && now && Number(amount) > 0 ? entryCosts({ strikes: edges, book, specs, spot: now, amount: Number(amount), mode }).filter(column => column.lost > .1) : [], [canPick, book, specs, now, amount, mode, edges])
   const mineLine = own?.line ?? line
   // A picked region is bet on, unless the person's curve gives it less chance than the market does: then against it.
   const shareIn = (of: NonNullable<typeof line>) => regions.reduce((sum, region) => sum + shareWithin(of, region.from, region.to), 0)
@@ -634,8 +632,6 @@ function Chart({ note, hidden, depth, lead, past, trail, candles, ranges, shares
         <desc id={descriptionId}>Bars show the chance of each price range divided by its width; the line is a smooth curve through them. The dashed bars at either end are the tails beyond the listed strikes.{shape ? ' Drag to draw your own shape: sideways to move it, up to make it taller and narrower, down to make it flatter and wider. The dots mark where it is held: tap a tail or the peak for a handle, then pull the handle longer or shorter, or turn it. Drag a dot on either shoulder up or outward to fill the shoulders and thin the far tails, down or inward for the reverse. Drag one of its tails sideways to pull that tail alone, or lift it to draw the centre toward that side. Pinch with one finger above the other, or hold Shift and drag up or down, to sharpen or flatten the middle. Pinch to narrow it or spread to widen it. The left and right arrows move it; up and down do the same as dragging.' : ''}</desc>
         <defs><pattern id={dots} width="7" height="7" patternUnits="userSpaceOnUse">
           <circle cx="2" cy="2" r="1.7" className="dot-a" /><circle cx="5.5" cy="5" r="1.5" className="dot-b" /><circle cx="5" cy="1.5" r=".9" className="dot-c" />
-        </pattern><pattern id={`${dots}costly`} width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
-          <rect width="7" height="7" className="costly-wash" /><line x1="0" y1="0" x2="0" y2="7" className="costly-line" />
         </pattern></defs>
         {!sticks && <>
         {bars.map(bar => {
@@ -658,8 +654,6 @@ function Chart({ note, hidden, depth, lead, past, trail, candles, ranges, shares
         })()}
         {trails.map(old => <path key={old.age} className="chart-trail" pointerEvents="none" strokeOpacity={trailOpacity(old.age)} d={steps(old.line)} />)}
         {line && <path className="chart-crowd-curve" pointerEvents="none" d={steps(line)} />}
-        {/* Columns a bet would pay dearly to enter are hatched over: the heavier the hatching, the more it gives up on the way in. */}
-        {costly.map(column => <rect key={column.from ?? 'low'} fill={`url(#${dots}costly)`} pointerEvents="none" x={x(Math.max(low, column.from ?? low))} y={plotTop} width={Math.max(0, x(Math.min(high, column.to ?? high)) - x(Math.max(low, column.from ?? low)))} height={axis - plotTop} opacity={Math.min(.75, (column.lost - .1) * 2.5)} />)}
         {/* A drawn curve is a bet on the whole of it: everything under it is selected, the way a picked region is. */}
         {own && !zones.length && mineLine && <path className="chart-pick-area" pointerEvents="none" d={`${steps(mineLine)} L${plotLeft + plotWidth},${axis} L${plotLeft},${axis} Z`} />}
         {own && !zones.length && mineLine && <path className="chart-mine-curve" pointerEvents="none" d={steps(mineLine)} />}
@@ -731,7 +725,6 @@ function Chart({ note, hidden, depth, lead, past, trail, candles, ranges, shares
       {trails.length > 0 && <span className="distribution-trail">Market earlier</span>}
       {bars.some(bar => bar.tail) && <span className="distribution-tail">Past the last strike</span>}
       {bands.length > 0 && <span className="distribution-band">Bid to ask</span>}
-      {costly.length > 0 && <span className="distribution-costly">Costly to enter</span>}
       {trade?.after && <span className="distribution-after">Market with your orders</span>}
       {(own || zones.length > 0) && <span className="distribution-mine">You</span>}
       {open && wins && wins.length > 0 && <span className="distribution-even">Break-even</span>}

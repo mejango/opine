@@ -435,21 +435,6 @@ export function pickTrade({ regions, against = false, strikes, frame, book, spec
   return end.maxProfit > 0 ? { legs, premium, fees, ours, cost, ...end } : { refused: 'fruitless' }
 }
 
-/**
- * What a bet placed by a click would give up the moment it is placed, for each stretch of the chart where a click
- * picks the same bet (the columns between strikes, the one holding the price now split there): both fees and what it
- * pays over each option's fair price, as a share of its cost. 1 where no bet can be placed, 0 where a click picks nothing.
- */
-export function entryCosts({ strikes, ...rest }: { strikes: readonly number[]; book: readonly BookOption[]; specs: Specs; spot: number; amount: number; mode: 'take' | 'rest' }): (Region & { lost: number })[] {
-  const cuts = [...new Set([...strikes, rest.spot])].sort((a, b) => a - b)
-  return [null, ...cuts].map((from, index) => {
-    const to = cuts[index] ?? null, price = from === null ? (to ?? 0) - 1e-6 : to === null ? from : (from + to) / 2
-    const region = regionOf(strikes, rest.spot, price, price), built = region && pickTrade({ regions: [region], strikes, ...rest })
-    const lost = !built ? 0 : !('legs' in built) ? 1 : (built.fees + built.ours + built.legs.reduce((sum, leg) => sum + leg.amount * Math.max(0, leg.price - leg.option.mark), 0)) / built.cost
-    return { from, to, lost }
-  })
-}
-
 /** An option the person already holds: how many (sold is negative) and what each cost them, fees included. */
 export type HeldLeg = { option: BookOption; amount: number; paid: number }
 const basisOf = (held: readonly HeldLeg[]) => held.reduce((sum, leg) => sum + leg.amount * leg.paid, 0)
