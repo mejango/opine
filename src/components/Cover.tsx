@@ -2,7 +2,7 @@ import Link from 'next/link'
 import { byOrderliness, impliedDistribution } from '@/domain/implied'
 import { fitShares } from '@/domain/ranges'
 import { listAssets, readAsset, readTickers } from '@/lib/derive'
-import { fullDay, parseChain, serverNow, until, type Expiry } from '@/lib/derive-wire'
+import { depthOf, fullDay, parseChain, serverNow, until, type Expiry } from '@/lib/derive-wire'
 import { CoverCards } from './CoverCards'
 import { Pick } from './Pick'
 import { TimeBar } from './TimeBar'
@@ -29,15 +29,16 @@ async function load(wanted?: string) {
   const cards = await Promise.all(listed.filter(item => item.expiries.some(each => each.date === expiry.date)).map(async ({ asset }) => {
     try {
       const tickers = await readTickers(asset, expiry), implied = impliedDistribution(parseChain(tickers, expiry.at))
-      return { asset, tickers, implied, smooth: !!fitShares(implied.ranges, implied.shares) }
+      return { asset, tickers, implied, open: depthOf(tickers).open, smooth: !!fitShares(implied.ranges, implied.shares) }
     } catch (error) {
       return { asset, error: message(error) }
     }
   }))
-  // Only books a curve fits are shown, because only those can be drawn on. ETH and BTC lead, then the most orderly.
+  // Only books a curve fits are shown, because only those can be drawn on. ETH and BTC lead, then the most money held
+  // in this date's options (the figure each card prints), the more orderly book first between equals.
   const lead = (asset: string) => (LEAD.indexOf(asset) + 1) || LEAD.length + 1
   const shown = cards.flatMap(card => card.implied && card.smooth ? [{ ...card, implied: card.implied }] : [])
-    .sort((a, b) => lead(a.asset) - lead(b.asset) || byOrderliness(a.implied, b.implied))
+    .sort((a, b) => lead(a.asset) - lead(b.asset) || b.open - a.open || byOrderliness(a.implied, b.implied))
   return { choices, expiry, cards: shown, absent: listed.map(item => item.asset).filter(asset => !shown.some(card => card.asset === asset)) }
 }
 

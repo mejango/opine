@@ -66,12 +66,17 @@ const compact = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'U
  * How much money stands behind one date's odds, in dollars: `open` is the options still held (Derive counts them in
  * units of the asset, priced here at the asset's price now), `traded` is what changed hands in the last 24 hours.
  */
-export function depth(tickers: Tickers): { open: string; traded: string } {
+export function depthOf(tickers: Tickers): { open: number; traded: number } {
   let open = 0, traded = 0
   for (const ticker of Object.values(tickers)) {
     open += (Number(ticker.stats?.oi) || 0) * (Number(ticker.I) || 0)
     traded += Number(ticker.stats?.v) || 0
   }
+  return { open, traded }
+}
+/** The same, worded for display. */
+export function depth(tickers: Tickers): { open: string; traded: string } {
+  const { open, traded } = depthOf(tickers)
   return { open: compact.format(open), traded: compact.format(traded) }
 }
 export const tickerChannel = (instrument: string) => `ticker_slim.${instrument}.1000`
