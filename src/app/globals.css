@@ -174,7 +174,7 @@ svg.chart:has(.candle) { cursor: pointer; }
 /* How to trade is the headline's own dropdown, at this line's size. */
 .trade-mode { font-weight: 650; }
 .trade-mode .pick-menu { min-width: 140px; font-weight: 400; }
-.trade-row > button { font: inherit; font-weight: 600; color: var(--surface); background: var(--cta); border: 1px solid var(--cta); padding: 11px 24px; cursor: pointer; }
+.trade-row > button { font: inherit; font-weight: 600; color: var(--surface); background: var(--win); border: 1px solid var(--win); padding: 11px 24px; cursor: pointer; }
 /* On a phone the button to press spans the screen. */
 @media (max-width: 640px) { .trade-row > button { width: 100%; } }
 .trade-row > button:disabled { background: none; color: var(--muted); border-color: var(--line); cursor: default; }
