@@ -34,11 +34,11 @@ export function CoverCards({ cards, shared, pinned }: { cards: Card[]; /** The c
     {shown.map((card, index) => <li key={card.id} draggable={pinned} onDragStart={() => { dragged.current = card.past }} onDragOver={pinned ? event => event.preventDefault() : undefined}
       onDrop={pinned ? event => { event.preventDefault(); const key = dragged.current; if (key && card.past) changePins(now => movePin(now, key, card.past!)) } : undefined}>
       <LiveCard card={card} tickers={tickers ?? first} edges={edges[card.id]} frame={frame} priced={!shared} />
-      {card.past && <span className="cover-pin" data-noted={card.note ? '' : undefined}>
-        <button type="button" aria-label={`${pins.includes(card.past) ? 'Unpin' : 'Pin'} ${card.title}`} aria-pressed={pins.includes(card.past)} onClick={() => toggle(card.past!)}>
-          <svg viewBox="0 0 16 16" width="15" height="15" aria-hidden="true"><path d="M9.5 1.5l5 5-1.5.5-2.5 2.5.3 3.2-1.3 1.3-3.2-3.2-4 4-.6-.6 4-4L2.5 7l1.3-1.3 3.2.3L9.5 3.5z" /></svg>
-        </button>
-        {pinned && shown.length > 1 && [-1, 1].map(step => <button key={step} type="button" aria-label={step < 0 ? `Move ${card.title} earlier` : `Move ${card.title} later`} disabled={!shown[index + step]}
+      {card.past && <button type="button" className="cover-pin" aria-label={`${pins.includes(card.past) ? 'Unpin' : 'Pin'} ${card.title}`} aria-pressed={pins.includes(card.past)} onClick={() => toggle(card.past!)}>
+        <svg viewBox="0 0 16 16" width="20" height="20" aria-hidden="true"><path d="M9.5 1.5l5 5-1.5.5-2.5 2.5.3 3.2-1.3 1.3-3.2-3.2-4 4-.6-.6 4-4L2.5 7l1.3-1.3 3.2.3L9.5 3.5z" /></svg>
+      </button>}
+      {pinned && shown.length > 1 && <span className="cover-move">
+        {[-1, 1].map(step => <button key={step} type="button" aria-label={step < 0 ? `Move ${card.title} earlier` : `Move ${card.title} later`} disabled={!shown[index + step]}
           onClick={() => changePins(now => movePin(now, card.past!, shown[index + step].past!))}>{step < 0 ? '←' : '→'}</button>)}
       </span>}
     </li>)}

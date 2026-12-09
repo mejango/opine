@@ -399,15 +399,16 @@ body:has(.cover) main { padding-top: 0; }
 .cover-card[data-absent] { opacity: .35; }
 /* Pinning sits beside each card's link, under its figures. */
 .cover-grid > li { position: relative; }
-.cover-pin { position: absolute; top: 44px; left: 16px; display: flex; align-items: center; gap: 10px; }
-.cover-pin[data-noted] { top: 62px; }
-.cover-pin svg { display: block; fill: none; stroke: currentColor; stroke-width: 1.2; stroke-linejoin: round; }
-.cover-pin [aria-pressed="true"] { color: var(--ink); }
-.cover-pin [aria-pressed="true"] svg { fill: currentColor; }
-.cover-pin button { padding: 0; border: 0; background: none; font: 13px/1.2 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: var(--muted); cursor: pointer; }
-.cover-pin button:hover:enabled { color: var(--accent); }
-.cover-pin button:disabled { opacity: .35; cursor: default; }
-.cover-pin button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* The pin stands on the card's top right corner, as if holding it up. The arrows that move a pinned card sit under its date. */
+.cover-pin { position: absolute; top: -9px; right: -7px; z-index: 1; }
+.cover-pin svg { display: block; fill: var(--paper); stroke: currentColor; stroke-width: 1.1; stroke-linejoin: round; }
+.cover-pin[aria-pressed="true"] { color: var(--ink); }
+.cover-pin[aria-pressed="true"] svg { fill: currentColor; }
+.cover-move { position: absolute; top: 62px; left: 16px; display: flex; gap: 10px; }
+:is(.cover-pin, .cover-move button) { padding: 0; border: 0; background: none; font: 13px/1.2 system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; color: var(--muted); cursor: pointer; }
+:is(.cover-pin, .cover-move button):hover:enabled { color: var(--accent); }
+.cover-move button:disabled { opacity: .35; cursor: default; }
+:is(.cover-pin, .cover-move button):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .pinned { margin-bottom: 36px; }
 .pinned:not(:has(li)) { display: none; }
 /* On the chart the slider sits in its top left corner, level with the notes in the top right. */
