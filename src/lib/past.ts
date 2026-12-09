@@ -5,25 +5,23 @@ import { candleOf, drawable, snapAt, trailOf, type Snap } from '@/domain/history
 
 /** How far back the chart can show earlier curves behind the one on show, in hours. 0 shows none. */
 export const TRAILS = [[24, '24h'], [72, '3d'], [168, '7d'], [0, 'Off']] as const
-const SAVED = 'opine.trail', SAVED_AXIS = 'opine.axis'
+const SAVED = 'opine.trail'
 
 // The moment the page is showing: null is live. One for the whole page, so the chart and its cards move through time together.
-type State = { at: number | null; series: Record<string, Snap[]>; trail: number; /** What the chart draws: the odds as a curve over prices, or as a candle per saved hour. */ view: 'curve' | 'candles'; /** What the small charts of different assets run along: each its own prices, or all the same moves from the price now. */ axis: 'price' | 'move' }
-const EMPTY: State = { at: null, series: {}, trail: 24, view: 'curve', axis: 'move' }
+type State = { at: number | null; series: Record<string, Snap[]>; trail: number; /** What the chart draws: the odds as a curve over prices, or as a candle per saved hour. */ view: 'curve' | 'candles' }
+const EMPTY: State = { at: null, series: {}, trail: 24, view: 'curve' }
 let state = EMPTY
 // The span of earlier curves is the person's own choice, kept by their browser.
 if (typeof window !== 'undefined') {
   try {
     const saved = window.localStorage.getItem(SAVED)
     if (saved !== null && TRAILS.some(([hours]) => hours === Number(saved))) state = { ...EMPTY, trail: Number(saved) }
-    if (window.localStorage.getItem(SAVED_AXIS) === 'price') state = { ...state, axis: 'price' }
   } catch { /* storage is off: the choice lasts for this visit */ }
 }
 const listeners = new Set<() => void>()
 export function setPast(next: Partial<State>) {
   state = { ...state, ...next }
   if (next.trail !== undefined) try { window.localStorage.setItem(SAVED, String(next.trail)) } catch { /* as above */ }
-  if (next.axis !== undefined) try { window.localStorage.setItem(SAVED_AXIS, next.axis) } catch { /* as above */ }
   listeners.forEach(listener => listener())
 }
 const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener) } }

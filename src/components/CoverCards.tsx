@@ -76,8 +76,8 @@ function LiveCard({ card, tickers, edges, frame, priced, span }: { card: Card; t
   const size = useMemo(() => depth(card.tickers), [card])
   const old = usePast(card.past), trail = useTrail(card.past)
   const shown = old && old !== 'absent' ? old : { ranges: implied.ranges, shares: implied.shares, now: spot }
-  // Charts can share an axis of moves from each one's price now, so the widths and leans of different assets compare.
-  const { axis } = usePastState(), move = axis === 'move' && !!shown.now
+  // Every chart runs along moves from its own price now, so the widths and leans of different assets compare.
+  const move = !!shown.now
   const moved = useMemo(() => move ? moveFrame(shown.now!, span) : undefined, [move, shown.now, span])
   // A past hour is drawn on the live axis. Its own would move with whichever far strikes had a price that hour.
   const held = useMemo(() => { if (frame || !old || old === 'absent') return frame; const { low, high } = plotOf(implied.ranges, implied.shares); return { low, high } }, [frame, old, implied])
