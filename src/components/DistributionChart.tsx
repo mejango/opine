@@ -428,7 +428,6 @@ function Chart({ note, hidden, depth, lead, past, trail, candles, ranges, shares
   }
   // Each selected region as drawn: it stands on the axis and its top is the person's curve. A press not yet let go of
   // shows beside the regions it would leave standing.
-  const whole = mineLine?.map((bucket, index) => `${index ? 'L' : 'M'}${x((bucket.lower + bucket.upper) / 2)},${round(Math.max(plotTop, Math.min(axis, y(Math.min(bucket.density, peak)))))}`).join(' ')
   const zones = (canPick && mineLine && line ? sweep ? withRegion(regions, sweep) : regions : []).flatMap(selected => {
     const from = selected.from ?? low, to = selected.to ?? high, inside = mineLine!.filter(bucket => bucket.upper > from && bucket.lower < to)
     if (!inside.length) return []
@@ -441,7 +440,7 @@ function Chart({ note, hidden, depth, lead, past, trail, candles, ranges, shares
     // The bar through the top leans the rise: turned, it raises one side of the region over the other.
     const lift = lifts.find(sameAs(selected)), bar = lift ? Math.max(18, Math.min(40, (xr - xl) / 2)) : 0
     const unit = Math.max(axis - top.y, 12) / (1 + (lift?.rise ?? 0)), slant = (lift?.tilt ?? 0) * unit
-    return [{ region: selected, xl, xr, top, bar, unit, slant, sides: [round((axis + points[0].y) / 2), round((axis + points[points.length - 1].y) / 2)], area: `${edge} L${xr},${axis} L${xl},${axis} Z` }]
+    return [{ region: selected, xl, xr, top, bar, unit, slant, sides: [round((axis + points[0].y) / 2), round((axis + points[points.length - 1].y) / 2)], edge, area: `${edge} L${xr},${axis} L${xl},${axis} Z` }]
   })
   // A side's dot sits halfway up its edge of the selection, so it moves as the curve there rises and falls. For a drawn
   // curve the selection is the whole chart, and its sides are the chart's ends.
@@ -666,7 +665,8 @@ function Chart({ note, hidden, depth, lead, past, trail, candles, ranges, shares
         {own && !zones.length && mineLine && <path className="chart-mine-curve" pointerEvents="none" d={steps(mineLine)} />}
         {zones.length > 0 && <g className="chart-pick" pointerEvents="none">
           {zones.map(zone => <path key={zone.xl} className="chart-pick-area" d={zone.area} />)}
-          <path className="chart-mine-curve" d={whole} />
+          {/* Only the stretch that is picked is drawn as the person's: the rest of the curve is the market's. */}
+          {zones.map(zone => <path key={zone.xl} className="chart-mine-curve" d={zone.edge} />)}
           {!sweep && zones.map(zone => <g key={zone.xl}>
             <circle className="chart-anchor" cx={zone.xl} cy={zone.sides[0]} r="5" />
             <circle className="chart-anchor" cx={zone.xr} cy={zone.sides[1]} r="5" />
