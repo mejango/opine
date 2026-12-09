@@ -419,11 +419,10 @@ body:has(.cover) main { padding-top: 0; }
 .pin-overlay .pin-name { font-size: 12px; font-weight: 650; }
 @media (max-width: 600px) { .pin-overlay text { font-size: 20px; } .pin-overlay path { stroke-width: 3.5; } }
 .pin-overlay ul { display: flex; flex-wrap: wrap; gap: 8px 28px; margin: 10px 0 0; padding: 0; list-style: none; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
-.pin-overlay li { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
+.pin-overlay li { flex-basis: 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
 .pin-overlay li i { width: 14px; height: 3px; }
 .pin-overlay a { color: var(--ink); text-decoration: none; }
 .pin-overlay a:hover { color: var(--accent); }
-.pin-trades { flex-basis: 100%; padding-left: 22px; }
 .pin-overlay .pin-trade { color: var(--muted); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
 .pinned:not(:has(li)) { display: none; }
 /* On the chart the slider sits in its top left corner, level with the notes in the top right. */
