@@ -41,7 +41,7 @@ export function Pick({ label, value, options, onPick }: { label: string; value: 
       onClick={() => setOpen(!open)}>
       {options.find(option => option.value === picked)?.text ?? picked}
     </button>
-    {open && <ul className="pick-menu" aria-label={label} data-columns={options.length > 12 ? 'many' : undefined}>
+    {open && <ul className="pick-menu" aria-label={label}>
       {options.map(option => <li key={option.value}>
         {option.href
           ? <Link data-option href={option.href} aria-current={option.value === picked ? 'true' : undefined} onClick={() => choose(option.value)}>{option.text}{option.note && <small>{option.note}</small>}</Link>
