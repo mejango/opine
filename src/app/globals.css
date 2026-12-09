@@ -423,6 +423,7 @@ body:has(.cover) main { padding-top: 0; }
 .pin-overlay li i { width: 14px; height: 3px; }
 .pin-overlay a { color: var(--ink); text-decoration: none; }
 .pin-overlay a:hover { color: var(--accent); }
+.pin-trades { flex-basis: 100%; padding-left: 22px; }
 .pin-overlay .pin-trade { color: var(--muted); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
 .pinned:not(:has(li)) { display: none; }
 /* On the chart the slider sits in its top left corner, level with the notes in the top right. */

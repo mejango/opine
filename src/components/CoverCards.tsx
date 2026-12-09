@@ -133,8 +133,10 @@ function Overlay({ cards, tickers, edges, span }: { cards: Card[]; tickers: Tick
     <ul>
       {lines.map(line => <li key={line.card.id}><i style={{ background: line.ink }} /><Link href={line.card.href}><b>{line.card.title}</b>{line.card.note && <>, {line.card.note.replace(/^In /, 'in ')}</>}</Link><span>{line.odds.fall} chance of {MOVE_ODDS * 100}% fall, {line.odds.rise} of {MOVE_ODDS * 100}% rise.</span>
         {/* Another curve for the same date, moved onto this one's prices, opens this chart as the person's own view: the trade that pays where the two differ. */}
-        {at === null && lines.filter(other => other !== line && other.card.at === line.card.at).map((other, _, others) =>
-          <Link key={other.card.id} className="pin-trade" href={`${line.card.href}&v=${encodeURIComponent(encodeCurve(reshape(other.fit, line.now / other.now, 1)))}`}>Trade difference {others.length > 1 && `with ${other.card.title} `}as {line.card.title}</Link>)}
+        {at === null && (others => others.length === 1
+          ? <Link className="pin-trade" href={others[0].href}>Trade difference as {line.card.title}</Link>
+          : others.length > 1 && <span className="pin-trades">Trade difference with {others.map((other, index) => <span key={other.title}>{index > 0 && ', '}<Link className="pin-trade" href={other.href}>{other.title}</Link></span>)}</span>
+        )(lines.filter(other => other !== line && other.card.at === line.card.at).map(other => ({ title: other.card.title, href: `${line.card.href}&v=${encodeURIComponent(encodeCurve(reshape(other.fit, line.now / other.now, 1)))}` })))}
       </li>)}
     </ul>
   </div>
