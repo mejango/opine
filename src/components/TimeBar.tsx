@@ -6,7 +6,7 @@ import { setPast, TRAILS, usePastState } from '@/lib/past'
 const stamp = new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 
 /** A slider back through the saved hours of the markets on this page, and the way back to live. Absent until an hour has been saved. */
-export function TimeBar({ query, trail: trailed, live }: { /** Which markets: "asset=ETH" or "expiry=20261218". */ query: string; /** On a chart that draws earlier curves behind its own: offers how far back they reach. */ trail?: boolean; /** Whether live ticks are arriving on the socket; when false, shows Reconnecting instead of Live. */ live?: boolean }) {
+export function TimeBar({ query, trail: trailed, modes, live }: { /** Which markets: "asset=ETH" or "expiry=20261218". */ query: string; /** Where earlier curves are drawn behind the live one: offers how far back they reach. */ trail?: boolean; /** On a chart: offers its candles as well as its curve. */ modes?: boolean; /** Whether live ticks are arriving on the socket; when false, shows Reconnecting instead of Live. */ live?: boolean }) {
   const { at, series, trail, view } = usePastState()
   useEffect(() => {
     let stale = false
@@ -27,9 +27,9 @@ export function TimeBar({ query, trail: trailed, live }: { /** Which markets: "a
   const shown = at !== null && <span>{stamp.format(at * 1000)} UTC</span>
   // On a chart the choice of drawing comes first. The candles are themselves the way through time, so the slider and
   // Live belong to the curve alone; the candles keep only how far back they reach.
-  const candles = trailed && view === 'candles'
+  const candles = modes && view === 'candles'
   return <div className="time-bar">
-    {trailed && <span className="time-view">Mode: <button type="button" aria-label={`Mode: ${candles ? 'candles' : 'curve'}. Switch to ${candles ? 'curve' : 'candles'}`} onClick={() => setPast({ view: candles ? 'curve' : 'candles' })}>{candles ? 'candles' : 'curve'}</button></span>}
+    {modes && <span className="time-view">Mode: <button type="button" aria-label={`Mode: ${candles ? 'candles' : 'curve'}. Switch to ${candles ? 'curve' : 'candles'}`} onClick={() => setPast({ view: candles ? 'curve' : 'candles' })}>{candles ? 'candles' : 'curve'}</button></span>}
     {candles ? <span className="time-more">
       <span role="group" aria-label="How far back">{TRAILS.filter(([hours]) => hours).map(([hours, text]) =>
         <button key={hours} type="button" aria-pressed={(trail || 24) === hours} onClick={() => setPast({ trail: hours })}>{text}</button>)}</span>
