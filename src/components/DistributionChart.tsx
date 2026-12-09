@@ -15,11 +15,9 @@ const hour = new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', day: 'numeric',
 type Props = {
   /** Shown under the chart, in its own column. */
   children?: ReactNode
-  /** One line of fact about the market, shown first in the legend. */
-  note?: string
   /** Folds the chart and its side panel away, leaving what sits under the chart. */
   hidden?: boolean
-  /** How much money stands behind these odds, as one line under the note. */
+  /** How much money stands behind these odds, as the legend's first line. */
   depth?: string
   /** Shown at the chart's top left, level with its notes. */
   lead?: ReactNode
@@ -67,7 +65,7 @@ export function DistributionChart(props: Props) {
   return <Chart {...props} {...held} onShaping={on => setHeld(on ? { ranges: props.ranges, shares: props.shares, now: props.now, band: props.band } : null)} />
 }
 
-function Chart({ note, hidden, depth, lead, past, trail, candles, ranges, shares, now, band, mine, onMine, book, specs, reprice, forward, years, held: holdings, base, balance, restingCount, subaccountId, sharePath, settleDate, onTraded, onShaping, children }: Props & { onShaping: (on: boolean) => void }) {
+function Chart({ hidden, depth, lead, past, trail, candles, ranges, shares, now, band, mine, onMine, book, specs, reprice, forward, years, held: holdings, base, balance, restingCount, subaccountId, sharePath, settleDate, onTraded, onShaping, children }: Props & { onShaping: (on: boolean) => void }) {
   const drag = useRef<{ x: number; y: number; width: number; moved: boolean; armed: boolean; timer?: ReturnType<typeof setTimeout>; from: Coefficients; median: number; grab: 'body' | 'left' | 'right'; at: number; /** The anchor the press landed on, if any. */ on?: 'body' | 'left' | 'right' | 'leftShoulder' | 'rightShoulder' } | null>(null)
   // A finger must rest on the chart for a moment before it shapes the curve, so a swipe still scrolls the page.
   const HOLD_MS = 180
@@ -717,7 +715,6 @@ function Chart({ note, hidden, depth, lead, past, trail, candles, ranges, shares
         </>}
       </svg>
     <div className="distribution-legend">
-      {note && <span className="chart-note">{note}</span>}
       {depth && <span className="chart-note">{depth}</span>}
       {hovered ? <b className="chart-read">{hovered === candles?.live ? 'Now' : `${hour.format(hovered.t * 1000)} UTC`}: {hovered.spot > 0 && `price ${formatPrice(hovered.spot)}, `}even odds at {formatPrice(hovered.middle)}</b> : reading && <b className="chart-read">{formatPrice(reading.at)}: {reading.sides.below} below, {reading.sides.above} above{reading.mineAbove !== undefined && `. You say ${formatChance(reading.mineAbove)} above`}</b>}
       {sticks ? <><span className="distribution-body">Middle half of the odds</span><span className="distribution-wick">All but 1 in 10 each way</span><span className="distribution-spot">Price then</span></> : <>
