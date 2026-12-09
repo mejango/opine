@@ -1,18 +1,21 @@
 'use client'
 
 import Link, { useLinkStatus } from 'next/link'
+import { useRouter } from 'next/navigation'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { impliedDistribution } from '@/domain/implied'
+import { movePin, togglePin } from '@/domain/pins'
 import { plotOf, rangeEdges } from '@/domain/ranges'
 import { depth, parseChain, type Tickers } from '@/lib/derive-wire'
 import { useLiveTickers } from '@/lib/live'
 import { usePast, useTrail } from '@/lib/past'
+import { changePins, usePins } from '@/lib/pins'
 import { MiniChart } from './MiniChart'
 
 export type Card = { id: string; title: string; /** A quiet line under the title. */ note?: string; href: string; /** What its options' names start with. */ prefix: string; at: number; tickers: Tickers; /** The one already open on the page. */ current?: boolean; /** Its saved history's name: "ASSET-DATE". */ past?: string }
 
 /** A grid of small charts, kept current by one socket for all of them. Each keeps the strikes of its first read, so its axis does not jump. */
-export function CoverCards({ cards, shared }: { cards: Card[]; /** The cards are one asset: draw them all on one price axis, so their shapes compare at a glance. */ shared?: boolean }) {
+export function CoverCards({ cards, shared, pinned }: { cards: Card[]; /** The cards are one asset: draw them all on one price axis, so their shapes compare at a glance. */ shared?: boolean; /** The cards are the person's pins: shown in their order, and movable. */ pinned?: boolean }) {
   // Option names start with their asset and date, so one map holds every card's tickers.
   const first = useMemo(() => Object.assign({}, ...cards.map(card => card.tickers)) as Tickers, [cards])
   const { tickers } = useLiveTickers(first)
@@ -23,8 +26,20 @@ export function CoverCards({ cards, shared }: { cards: Card[]; /** The cards are
     const middle = frames[Math.floor(frames.length / 2)]
     return { edges: Object.fromEntries(firsts.map(first => [first.id, rangeEdges(first.ranges)])), frame: shared && middle ? { low: middle.low, high: middle.high } : undefined }
   }, [cards, shared])
+  const pins = usePins(pinned ? cards.map(card => card.past).join('.') : ''), router = useRouter(), dragged = useRef<string>(undefined)
+  // A pin shows and moves at once from the cards already here. Only a new pin needs the cover read again, for its card.
+  const shown = pinned ? pins.flatMap(key => cards.find(card => card.past === key) ?? []) : cards
+  const toggle = (key: string) => { changePins(now => togglePin(now, key)); if (!pins.includes(key) && !new URLSearchParams(location.search).has('asset')) router.refresh() }
   return <ul className="cover-grid">
-    {cards.map(card => <li key={card.id}><LiveCard card={card} tickers={tickers ?? first} edges={edges[card.id]} frame={frame} priced={!shared} /></li>)}
+    {shown.map((card, index) => <li key={card.id} draggable={pinned} onDragStart={() => { dragged.current = card.past }} onDragOver={pinned ? event => event.preventDefault() : undefined}
+      onDrop={pinned ? event => { event.preventDefault(); const key = dragged.current; if (key && card.past) changePins(now => movePin(now, key, card.past!)) } : undefined}>
+      <LiveCard card={card} tickers={tickers ?? first} edges={edges[card.id]} frame={frame} priced={!shared} />
+      {card.past && <span className="cover-pin">
+        {pinned && shown.length > 1 && [-1, 1].map(step => <button key={step} type="button" aria-label={step < 0 ? `Move ${card.title} earlier` : `Move ${card.title} later`} disabled={!shown[index + step]}
+          onClick={() => changePins(now => movePin(now, card.past!, shown[index + step].past!))}>{step < 0 ? '←' : '→'}</button>)}
+        <button type="button" aria-label={`${pins.includes(card.past) ? 'Unpin' : 'Pin'} ${card.title}`} onClick={() => toggle(card.past!)}>{pins.includes(card.past) ? 'Unpin' : 'Pin'}</button>
+      </span>}
+    </li>)}
   </ul>
 }
 

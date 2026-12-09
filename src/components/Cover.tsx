@@ -1,5 +1,7 @@
 import Link from 'next/link'
+import { cookies } from 'next/headers'
 import { byOrderliness, impliedDistribution } from '@/domain/implied'
+import { PINS, readPins } from '@/domain/pins'
 import { fitShares } from '@/domain/ranges'
 import { listAssets, readAsset, readTickers } from '@/lib/derive'
 import { depthOf, fullDay, parseChain, serverNow, until, type Expiry } from '@/lib/derive-wire'
@@ -11,7 +13,7 @@ const WEEK = 7 * 24 * 60 * 60
 const LEAD = ['ETH', 'BTC']
 const message = (error: unknown) => error instanceof Error ? error.message : 'Derive could not be read.'
 
-async function load(wanted?: string) {
+async function load(wanted: string | undefined, saved: string | undefined) {
   let listed: { asset: string; expiries: Expiry[] }[]
   try {
     listed = await Promise.all((await listAssets()).map(async asset => ({ asset, expiries: await readAsset(asset).then(read => read.expiries, () => []) })))
@@ -39,16 +41,31 @@ async function load(wanted?: string) {
   const lead = (asset: string) => (LEAD.indexOf(asset) + 1) || LEAD.length + 1
   const shown = cards.flatMap(card => card.implied && card.smooth ? [{ ...card, implied: card.implied }] : [])
     .sort((a, b) => lead(a.asset) - lead(b.asset) || b.open - a.open || byOrderliness(a.implied, b.implied))
-  return { choices, expiry, cards: shown, absent: listed.map(item => item.asset).filter(asset => !shown.some(card => card.asset === asset)) }
+  // The person's pins, in their order: only those Derive still lists, with a curve that fits.
+  const pinned = (await Promise.all(readPins(saved, Date.now()).map(async key => {
+    const [asset, date] = key.split('-'), at = listed.find(item => item.asset === asset)?.expiries.find(each => each.date === date)
+    try {
+      if (!at) return []
+      const tickers = await readTickers(asset, at), implied = impliedDistribution(parseChain(tickers, at.at))
+      return fitShares(implied.ranges, implied.shares) ? [{ asset, expiry: at, tickers }] : []
+    } catch {
+      return []
+    }
+  }))).flat()
+  return { choices, expiry, cards: shown, pinned, absent: listed.map(item => item.asset).filter(asset => !shown.some(card => card.asset === asset)) }
 }
 
 
 /** One date, and every asset's odds for it. The server reads them and chooses which to show; the cards then follow Derive live. */
 export async function Cover({ wanted }: { wanted?: string }) {
-  const { choices, expiry, cards, absent, error } = await load(wanted)
+  const { choices, expiry, cards, pinned, absent, error } = await load(wanted, (await cookies()).get(PINS)?.value)
   if (!expiry) return <p className="error" role="alert">{error}</p>
   const now = serverNow()
   return <>
+    {pinned.length > 0 && <section className="pinned">
+      <h2 className="cover-date">Pinned</h2>
+      <CoverCards pinned cards={pinned.map(({ asset, expiry, tickers }) => ({ past: `${asset}-${expiry.date}`, id: `pin-${asset}-${expiry.date}`, title: asset, note: `In ${until(expiry.at, now)}, ${fullDay.format(expiry.at * 1000)}`, href: `/?asset=${asset}&expiry=${expiry.date}`, prefix: `${asset}-${expiry.date}-`, at: expiry.at, tickers }))} />
+    </section>}
     <h2 className="cover-date">Where will prices be in{' '}
       <Pick key={expiry.date} label="Date" value={expiry.date} options={choices.map(item => ({ value: item.date, text: until(item.at, now), note: fullDay.format(item.at * 1000), href: `/?expiry=${item.date}` }))} />?
       <small>{fullDay.format(expiry.at * 1000)}</small>

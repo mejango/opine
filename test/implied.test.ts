@@ -739,3 +739,14 @@ describe('account and errors', () => {
     expect(atomicOnly).toEqual({ filled: false, why: 'No market maker quoted this within your limit.' })
   })
 })
+
+describe('pins', () => {
+  it('keeps unsettled pins once each in order, and moves one onto another', async () => {
+    const { readPins, movePin, togglePin } = await import('../src/domain/pins')
+    const now = Date.UTC(2026, 11, 18, 9)
+    expect(readPins('BTC-20261218.ETH-20270129.x.ETH-20270129.BTC-20261219', now)).toEqual(['ETH-20270129', 'BTC-20261219'])
+    expect(movePin(['a', 'b', 'c'], 'c', 'a')).toEqual(['c', 'a', 'b'])
+    expect(movePin(['a', 'b', 'c'], 'a', 'b')).toEqual(['b', 'a', 'c'])
+    expect(togglePin(togglePin(['a'], 'b'), 'a')).toEqual(['b'])
+  })
+})

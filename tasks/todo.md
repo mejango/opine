@@ -297,3 +297,9 @@ Removed 2026-12-10 (jango: "i dont understand what it is"): the "Costly to enter
 
 ## Remember the last date (2026-12-09)
 - [x] `src/proxy.ts` saves an explicit `expiry=YYYYMMDD` in a cookie; `src/app/page.tsx` starts there when the address names no date. A date that has since settled falls back to the usual default.
+
+## Pinned charts (2026-12-09)
+- [x] `src/domain/pins.ts` owns the cookie's format ("ASSET-YYYYMMDD" joined by dots, in the person's order), drops settled dates, toggles and moves.
+- [x] Every gallery card has Pin / Unpin; the cover shows a Pinned section above the date heading, omitted when empty.
+- [x] Pinned cards reorder by arrows (any device) and by drag (desktop).
+- [x] The server draws only pins Derive still lists with a curve that fits; a settled date leaves the cookie at the next change.
