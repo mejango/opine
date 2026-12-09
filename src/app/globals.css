@@ -410,6 +410,18 @@ body:has(.cover) main { padding-top: 0; }
 .cover-move button:disabled { opacity: .35; cursor: default; }
 :is(.cover-pin, .cover-move button):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .pinned { margin-bottom: 36px; }
+.pin-view { margin: 0 0 10px; font-size: 13px; }
+.pin-view button { padding: 0; border: 0; background: none; font: inherit; color: var(--muted); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; cursor: pointer; }
+.pin-view button:hover { color: var(--accent); }
+.pin-overlay { max-width: 900px; padding: 14px 16px 12px; border: 1px solid var(--line); background: color-mix(in srgb, var(--sunk) 45%, transparent); }
+.pin-overlay svg { display: block; width: 100%; height: auto; }
+.pin-overlay text { font-size: 11px; fill: var(--muted); font-variant-numeric: tabular-nums; }
+@media (max-width: 600px) { .pin-overlay text { font-size: 20px; } .pin-overlay path { stroke-width: 3.5; } }
+.pin-overlay ul { display: flex; flex-wrap: wrap; gap: 8px 28px; margin: 10px 0 0; padding: 0; list-style: none; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.pin-overlay li { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
+.pin-overlay li i { width: 14px; height: 3px; }
+.pin-overlay a { color: var(--ink); text-decoration: none; }
+.pin-overlay a:hover { color: var(--accent); }
 .pinned:not(:has(li)) { display: none; }
 /* On the chart the slider sits in its top left corner, level with the notes in the top right. */
 .chart-lead .time-bar { margin: 0 0 10px; }

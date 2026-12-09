@@ -750,3 +750,13 @@ describe('pins', () => {
     expect(togglePin(togglePin(['a'], 'b'), 'a')).toEqual(['b'])
   })
 })
+
+describe('move axis', () => {
+  it('sizes a shared axis from the middle reach, or the widest, to the next twentieth', async () => {
+    const { moveSpan, moveFrame } = await import('../src/domain/ranges')
+    expect(moveSpan([.04, .21, .6])).toBeCloseTo(.25)
+    expect(moveSpan([.04, .21, .6], true)).toBeCloseTo(.6)
+    expect(moveSpan([2])).toBe(.9)
+    expect(moveFrame(100, .25)).toEqual({ low: 75, high: 125 })
+  })
+})

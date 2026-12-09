@@ -5,10 +5,10 @@ import { useRouter } from 'next/navigation'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { impliedDistribution } from '@/domain/implied'
 import { movePin, togglePin } from '@/domain/pins'
-import { plotOf, rangeEdges } from '@/domain/ranges'
+import { chanceOfMove, moveFrame, moveSpan, plotOf, rangeEdges } from '@/domain/ranges'
 import { depth, parseChain, type Tickers } from '@/lib/derive-wire'
 import { useLiveTickers } from '@/lib/live'
-import { usePast, useTrail } from '@/lib/past'
+import { seenAt, usePast, usePastState, useTrail } from '@/lib/past'
 import { changePins, usePins } from '@/lib/pins'
 import { MiniChart } from './MiniChart'
 
@@ -19,21 +19,27 @@ export function CoverCards({ cards, shared, pinned }: { cards: Card[]; /** The c
   // Option names start with their asset and date, so one map holds every card's tickers.
   const first = useMemo(() => Object.assign({}, ...cards.map(card => card.tickers)) as Tickers, [cards])
   const { tickers } = useLiveTickers(first)
-  const { edges, frame } = useMemo(() => {
-    const firsts = cards.map(card => ({ id: card.id, ...impliedDistribution(parseChain(card.tickers, card.at)) }))
+  const { edges, frame, reaches } = useMemo(() => {
+    const firsts = cards.map(card => { const chain = parseChain(card.tickers, card.at); return { id: card.id, spot: chain.spot, ...impliedDistribution(chain) } })
     // The shared axis is the middle card's by width: near dates stand narrow in it, far ones run off its sides.
     const frames = firsts.map(first => plotOf(first.ranges, first.shares)).sort((a, b) => (a.high - a.low) - (b.high - b.low))
     const middle = frames[Math.floor(frames.length / 2)]
-    return { edges: Object.fromEntries(firsts.map(first => [first.id, rangeEdges(first.ranges)])), frame: shared && middle ? { low: middle.low, high: middle.high } : undefined }
+    // How far each card's own axis runs from its price now, as a part of that price: what a shared axis of moves is sized from.
+    const reaches = Object.fromEntries(firsts.flatMap(first => { const { low, high } = plotOf(first.ranges, first.shares); return first.spot ? [[first.id, Math.max(1 - low / first.spot, high / first.spot - 1)]] : [] }))
+    return { edges: Object.fromEntries(firsts.map(first => [first.id, rangeEdges(first.ranges)])), frame: shared && middle ? { low: middle.low, high: middle.high } : undefined, reaches }
   }, [cards, shared])
   const pins = usePins(pinned ? cards.map(card => card.past).join('.') : ''), router = useRouter(), dragged = useRef<string>(undefined)
   // A pin shows and moves at once from the cards already here. Only a new pin needs the cover read again, for its card.
   const shown = pinned ? pins.flatMap(key => cards.find(card => card.past === key) ?? []) : cards
   const toggle = (key: string) => { changePins(now => togglePin(now, key)); if (!pins.includes(key) && !new URLSearchParams(location.search).has('asset')) router.refresh() }
-  return <ul className="cover-grid">
+  const [overlaid, setOverlaid] = useState(false), many = pinned && shown.length > 1
+  const reach = (widest: boolean) => moveSpan(shown.flatMap(card => reaches[card.id] ?? []), widest)
+  return <>
+    {many && <p className="pin-view"><button type="button" aria-pressed={overlaid} onClick={() => setOverlaid(!overlaid)}>{overlaid ? 'Separate' : 'Overlay'}</button></p>}
+    {many && overlaid ? <Overlay cards={shown} tickers={tickers ?? first} edges={edges} span={reach(true)} /> : <ul className="cover-grid">
     {shown.map((card, index) => <li key={card.id} draggable={pinned} onDragStart={() => { dragged.current = card.past }} onDragOver={pinned ? event => event.preventDefault() : undefined}
       onDrop={pinned ? event => { event.preventDefault(); const key = dragged.current; if (key && card.past) changePins(now => movePin(now, key, card.past!)) } : undefined}>
-      <LiveCard card={card} tickers={tickers ?? first} edges={edges[card.id]} frame={frame} priced={!shared} />
+      <LiveCard card={card} tickers={tickers ?? first} edges={edges[card.id]} frame={frame} priced={!shared} span={reach(false)} />
       {card.past && <button type="button" className="cover-pin" aria-label={`${pins.includes(card.past) ? 'Unpin' : 'Pin'} ${card.title}`} aria-pressed={pins.includes(card.past)} onClick={() => toggle(card.past!)}>
         <svg viewBox="0 0 16 16" width="20" height="20" aria-hidden="true"><path d="M9.5 1.5l5 5-1.5.5-2.5 2.5.3 3.2-1.3 1.3-3.2-3.2-4 4-.6-.6 4-4L2.5 7l1.3-1.3 3.2.3L9.5 3.5z" /></svg>
       </button>}
@@ -42,7 +48,8 @@ export function CoverCards({ cards, shared, pinned }: { cards: Card[]; /** The c
           onClick={() => changePins(now => movePin(now, card.past!, shown[index + step].past!))}>{step < 0 ? '←' : '→'}</button>)}
       </span>}
     </li>)}
-  </ul>
+  </ul>}
+  </>
 }
 
 const read = (card: Card, from: Tickers, edges?: number[]) => {
@@ -51,7 +58,7 @@ const read = (card: Card, from: Tickers, edges?: number[]) => {
 }
 
 /** One card. It follows the live prices only while it is on screen; scrolled away, it keeps its last drawing. */
-function LiveCard({ card, tickers, edges, frame, priced }: { card: Card; tickers: Tickers; edges?: number[]; frame?: { low: number; high: number }; priced: boolean }) {
+function LiveCard({ card, tickers, edges, frame, priced, span }: { card: Card; tickers: Tickers; edges?: number[]; frame?: { low: number; high: number }; priced: boolean; /** How far the shared axis of moves runs either side of the price now. */ span: number }) {
   const link = useRef<HTMLAnchorElement>(null)
   const [onScreen, setOnScreen] = useState(true)
   useEffect(() => {
@@ -69,16 +76,53 @@ function LiveCard({ card, tickers, edges, frame, priced }: { card: Card; tickers
   const size = useMemo(() => depth(card.tickers), [card])
   const old = usePast(card.past), trail = useTrail(card.past)
   const shown = old && old !== 'absent' ? old : { ranges: implied.ranges, shares: implied.shares, now: spot }
+  // Charts of different assets can share an axis of moves from each one's price now, so their widths and leans compare.
+  const { axis } = usePastState(), move = priced && axis === 'move' && !!shown.now
+  const moved = useMemo(() => move ? moveFrame(shown.now!, span) : undefined, [move, shown.now, span])
   // A past hour is drawn on the live axis. Its own would move with whichever far strikes had a price that hour.
   const held = useMemo(() => { if (frame || !old || old === 'absent') return frame; const { low, high } = plotOf(implied.ranges, implied.shares); return { low, high } }, [frame, old, implied])
   return <Link ref={link} className="cover-card" data-absent={old === 'absent' ? 'true' : undefined} href={card.href} aria-current={card.current ? 'page' : undefined}>
     <Opening />
     <span className="cover-card-head"><b>{card.title}{card.note && <small>{card.note}</small>}</b><span><i>{size.open} open</i><i>{size.traded} today</i></span></span>
-    <MiniChart id={`mini-${card.id}`} ranges={shown.ranges} shares={shown.shares} now={shown.now} priced={priced} frame={held} trail={old === 'absent' ? undefined : trail} />
+    <MiniChart id={`mini-${card.id}`} ranges={shown.ranges} shares={shown.shares} now={shown.now} priced={priced} frame={moved ?? held} move={move} trail={old === 'absent' ? undefined : trail} />
   </Link>
 }
 
 /** Marks its link while the page it leads to is being read, since the page in view stays put until then. */
 function Opening() {
   return useLinkStatus().pending ? <span className="cover-opening" role="status" aria-label="Opening" /> : null
+}
+
+const INKS = ['var(--cta)', 'var(--blue)', 'var(--win)', 'var(--lose)', '#7a4fa3', 'var(--ink)']
+const WIDE = 640, TALL = 250, HEAD = 14, FOOT = 222
+
+/** The pinned charts as one: every curve over the same moves from its own price now, on one height, so their areas compare. */
+function Overlay({ cards, tickers, edges, span }: { cards: Card[]; tickers: Tickers; edges: Record<string, number[]>; span: number }) {
+  const { at, series } = usePastState()
+  const lines = useMemo(() => cards.flatMap((card, index) => {
+    const old = seenAt({ at, series }, card.past)
+    if (old === 'absent') return []
+    let live: ReturnType<typeof read>
+    try { live = read(card, tickers, edges[card.id]) } catch { live = read(card, card.tickers) }
+    const seen = old ?? { ranges: live.implied.ranges, shares: live.implied.shares, now: live.spot }
+    if (!seen.now) return []
+    const { line, curve } = plotOf(seen.ranges, seen.shares, moveFrame(seen.now, span))
+    if (!line || !curve) return []
+    // Chance per dollar becomes chance per part of the price, so a dear asset and a cheap one stand on the same footing.
+    return [{ card, ink: INKS[index % INKS.length], odds: chanceOfMove(seen.ranges, seen.shares, curve, seen.now), points: line.map(bucket => [((bucket.lower + bucket.upper) / 2 / seen.now! - 1), bucket.density * seen.now!]) }]
+  }), [cards, tickers, edges, at, series, span])
+  const peak = Math.max(...lines.flatMap(line => line.points.map(point => point[1]))) || 1
+  const x = (move: number) => Math.round((move + span) / (2 * span) * WIDE * 10) / 10
+  const y = (density: number) => Math.round((FOOT - density / peak * (FOOT - HEAD)) * 10) / 10
+  return <div className="pin-overlay">
+    <svg viewBox={`0 0 ${WIDE} ${TALL}`} role="img" aria-label="The pinned charts on one axis of moves from the price now">
+      <line className="mini-now" x1={x(0)} x2={x(0)} y1={FOOT} y2={HEAD} />
+      {lines.map(line => <path key={line.card.id} fill="none" stroke={line.ink} strokeWidth="2" strokeLinejoin="round" d={line.points.map(([move, density], index) => `${index ? 'L' : 'M'}${x(move)},${y(density)}`).join(' ')} />)}
+      <line className="chart-axis" x1="0" x2={WIDE} y1={FOOT} y2={FOOT} />
+      {[-span, -span / 2, 0, span / 2, span].map(move => <text key={move} x={x(move)} y={TALL - 8} textAnchor={move === -span ? 'start' : move === span ? 'end' : 'middle'}>{move ? `${move > 0 ? '+' : ''}${Math.round(move * 1000) / 10}%` : 'Now'}</text>)}
+    </svg>
+    <ul>
+      {lines.map(line => <li key={line.card.id}><i style={{ background: line.ink }} /><Link href={line.card.href}><b>{line.card.title}</b>{line.card.note && <>, {line.card.note.replace(/^In /, 'in ')}</>}</Link><span>A 20% fall: {line.odds.fall}. A 20% rise: {line.odds.rise}.</span></li>)}
+    </ul>
+  </div>
 }

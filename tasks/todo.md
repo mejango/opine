@@ -303,3 +303,9 @@ Removed 2026-12-10 (jango: "i dont understand what it is"): the "Costly to enter
 - [x] Every gallery card has Pin / Unpin; the cover shows a Pinned section above the date heading, omitted when empty.
 - [x] Pinned cards reorder by arrows (any device) and by drag (desktop).
 - [x] The server draws only pins Derive still lists with a curve that fits; a settled date leaves the cookie at the next change.
+
+## Compare assets at a glance (2026-12-09)
+- [x] Cover cards can share an axis of percent move from the price now (`Axis: dollars / percent` beside the time options, saved per browser). `moveFrame` in `src/domain/ranges.ts` owns the span.
+- [x] Every card states the market's odds of a 20% fall and a 20% rise (`chanceOfMove`).
+- [x] Two or more pinned charts can be overlaid on one percent axis with one height scale, so areas compare.
+- [x] Percent is the default axis (jango: "why not always default to percent?"). The span is no longer a fixed 50%: `moveSpan` takes the middle card's reach for a gallery and the widest for the overlay, so near dates are not spikes and far ones are not cut off.

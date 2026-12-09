@@ -297,6 +297,25 @@ export function liftedCurve(base: PriceCurve, lifts: readonly Lift[], low: numbe
   }
 }
 
+/** The move whose odds each small chart states. */
+export const MOVE_ODDS = .2
+/** A chart on the move axis: this far either side of the price now. */
+export const moveFrame = (now: number, span: number) => ({ low: now * (1 - span), high: now * (1 + span) })
+/** How far a move axis should run for charts that each reach this far from their price now: the middle one's reach, or the widest's, to the next twentieth. */
+export function moveSpan(reaches: readonly number[], widest = false): number {
+  const sorted = [...reaches].sort((a, b) => a - b), reach = sorted[widest ? sorted.length - 1 : Math.floor(sorted.length / 2)] ?? .5
+  return Math.min(.9, Math.max(.05, Math.ceil(reach * 20 - 1e-9) / 20))
+}
+/** A price as its move from the price now: "+12%". */
+export function formatMove(price: number, now: number): string {
+  const percent = Math.round((price / now - 1) * 100)
+  return `${percent > 0 ? '+' : ''}${percent}%`
+}
+/** The market's chance of ending at least a move below the price now, and at least that move above it. */
+export function chanceOfMove(ranges: readonly RangeBin[], shares: readonly number[], curve: PriceCurve, now: number, move = MOVE_ODDS): { fall: string; rise: string } {
+  return { fall: formatChance(1 - smoothShareAtOrAbove(ranges, shares, curve.cdf, now * (1 - move))), rise: formatChance(smoothShareAtOrAbove(ranges, shares, curve.cdf, now * (1 + move))) }
+}
+
 /** The share of a curve's chances that lies between two prices; an open end reaches to the end of the line. */
 export function shareWithin(line: readonly { lower: number; upper: number; density: number }[], from: number | null, to: number | null): number {
   const total = line.reduce((sum, bucket) => sum + bucket.density * (bucket.upper - bucket.lower), 0)

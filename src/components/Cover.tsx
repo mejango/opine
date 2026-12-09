@@ -69,7 +69,7 @@ export async function Cover({ wanted }: { wanted?: string }) {
       <Pick key={expiry.date} label="Date" value={expiry.date} options={choices.map(item => ({ value: item.date, text: until(item.at, now), note: fullDay.format(item.at * 1000), href: `/?expiry=${item.date}` }))} />?
       <small>{fullDay.format(expiry.at * 1000)}</small>
     </h2>
-    <TimeBar query={`expiry=${expiry.date}`} trail />
+    <TimeBar query={`expiry=${expiry.date}`} trail axes />
     <CoverCards cards={cards.map(({ asset, tickers }) => ({ past: `${asset}-${expiry.date}`, id: asset, title: asset, href: `/?asset=${asset}&expiry=${expiry.date}`, prefix: `${asset}-`, at: expiry.at, tickers }))} />
     {cards.length === 0 && <p className="error" role="alert">No market can be drawn that day.</p>}
     {absent.length > 0 && <p className="cover-absent">Not shown that day:{' '}

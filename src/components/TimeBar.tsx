@@ -6,8 +6,8 @@ import { setPast, TRAILS, usePastState } from '@/lib/past'
 const stamp = new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
 
 /** A slider back through the saved hours of the markets on this page, and the way back to live. Absent until an hour has been saved. */
-export function TimeBar({ query, trail: trailed, modes, live }: { /** Which markets: "asset=ETH" or "expiry=20261218". */ query: string; /** Where earlier curves are drawn behind the live one: offers how far back they reach. */ trail?: boolean; /** On a chart: offers its candles as well as its curve. */ modes?: boolean; /** Whether live ticks are arriving on the socket; when false, shows Reconnecting instead of Live. */ live?: boolean }) {
-  const { at, series, trail, view } = usePastState()
+export function TimeBar({ query, trail: trailed, modes, axes, live }: { /** Which markets: "asset=ETH" or "expiry=20261218". */ query: string; /** Where earlier curves are drawn behind the live one: offers how far back they reach. */ trail?: boolean; /** On a chart: offers its candles as well as its curve. */ modes?: boolean; /** Over charts of different assets: offers one axis of moves from the price now for all of them. */ axes?: boolean; /** Whether live ticks are arriving on the socket; when false, shows Reconnecting instead of Live. */ live?: boolean }) {
+  const { at, series, trail, view, axis } = usePastState()
   useEffect(() => {
     let stale = false
     setPast({ at: null, series: {} })
@@ -30,6 +30,7 @@ export function TimeBar({ query, trail: trailed, modes, live }: { /** Which mark
   const candles = modes && view === 'candles'
   return <div className="time-bar">
     {modes && <span className="time-view">Mode: <button type="button" aria-label={`Mode: ${candles ? 'candles' : 'curve'}. Switch to ${candles ? 'curve' : 'candles'}`} onClick={() => setPast({ view: candles ? 'curve' : 'candles' })}>{candles ? 'candles' : 'curve'}</button></span>}
+    {axes && <span className="time-view">Axis: <button type="button" aria-label={`Axis: ${axis === 'move' ? 'percent' : 'dollars'}. Switch to ${axis === 'move' ? 'dollars' : 'percent'}`} onClick={() => setPast({ axis: axis === 'move' ? 'price' : 'move' })}>{axis === 'move' ? 'percent' : 'dollars'}</button></span>}
     {candles ? <span className="time-more">
       <span role="group" aria-label="How far back">{TRAILS.filter(([hours]) => hours).map(([hours, text]) =>
         <button key={hours} type="button" aria-pressed={(trail || 24) === hours} onClick={() => setPast({ trail: hours })}>{text}</button>)}</span>
