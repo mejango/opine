@@ -18,7 +18,7 @@ const REFUSALS: Record<Refusal['refused'], string> = {
   narrow: 'Too small a region to bet against after fees. Widen it.',
   agrees: 'Your shape matches the market, so there is nothing to trade.',
   'needs-selling': 'This view needs options sold, so it can only be taken now.',
-  losing: 'By your curve this loses on average after fees.',
+  losing: 'Even if your odds are right, this loses on average after fees.',
 }
 
 /**
@@ -184,7 +184,7 @@ export function Trade({ probe, onProbe: setProbe, chance, expected, prepared, li
         </svg>
         <p className="trade-where" aria-live="off">{probe === null ? <>Profit if it ends <b>{regions || 'nowhere'}</b>{regions && chance && `: ${chance.market} by the market${chance.mine ? `, ${chance.mine} by you` : ''}`}</>
           : <>At {formatPrice(probe)} you {ready.pnl(probe) >= 0 ? 'make' : 'lose'} <b className={ready.pnl(probe) >= 0 ? 'profit' : 'loss'}>{round(Math.abs(ready.pnl(probe)))}</b></>}</p>
-        {probe === null && expected !== undefined && Number.isFinite(expected) && <p className="trade-where">Average by your curve: <b className={expected >= 0 ? 'profit' : 'loss'}>{expected >= 0 ? '+' : '-'}{round(Math.abs(expected))}</b></p>}
+        {probe === null && expected !== undefined && Number.isFinite(expected) && <p className="trade-where">Average if your odds are right: <b className={expected >= 0 ? 'profit' : 'loss'}>{expected >= 0 ? '+' : '-'}{round(Math.abs(expected))}</b></p>}
         </div>
         {ready.legs.length === 0 ? <div className="trade-row trade-idle">
           <button type="button" disabled>Change now</button>

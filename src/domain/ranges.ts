@@ -235,7 +235,7 @@ export function densityLine(curve: PriceCurve, low: number, high: number): { low
 /** A stretch of the price axis whose chances were raised (`rise` above 0) or lowered, as a share of what they were. */
 export type Lift = { from: number | null; to: number | null; rise: number; /** How much more its upper edge is raised than its middle, and its lower edge less. */ tilt?: number }
 /** How much a region is raised when it is first picked, so the bet on it shows on the curve. */
-export const NUDGE = .25
+export const NUDGE = .1
 
 /** A lean smaller than this reads as level: a bar barely turned is not a different bet. */
 const LEVEL = .1
