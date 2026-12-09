@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { impliedDistribution } from '@/domain/implied'
 import { movePin, togglePin } from '@/domain/pins'
-import { chanceOfMove, moveFrame, moveSpan, plotOf, rangeEdges } from '@/domain/ranges'
+import { chanceOfMove, encodeCurve, moveFrame, moveSpan, plotOf, rangeEdges, reshape } from '@/domain/ranges'
 import { depth, parseChain, type Tickers } from '@/lib/derive-wire'
 import { useLiveTickers } from '@/lib/live'
 import { seenAt, usePast, usePastState, useTrail } from '@/lib/past'
@@ -106,10 +106,10 @@ function Overlay({ cards, tickers, edges, span }: { cards: Card[]; tickers: Tick
     try { live = read(card, tickers, edges[card.id]) } catch { live = read(card, card.tickers) }
     const seen = old ?? { ranges: live.implied.ranges, shares: live.implied.shares, now: live.spot }
     if (!seen.now) return []
-    const { line, curve } = plotOf(seen.ranges, seen.shares, moveFrame(seen.now, span))
-    if (!line || !curve) return []
+    const { line, curve, fit } = plotOf(seen.ranges, seen.shares, moveFrame(seen.now, span))
+    if (!line || !curve || !fit) return []
     // Chance per dollar becomes chance per part of the price, so a dear asset and a cheap one stand on the same footing.
-    return [{ card, ink: INKS[index % INKS.length], odds: chanceOfMove(seen.ranges, seen.shares, curve, seen.now), points: line.map(bucket => [((bucket.lower + bucket.upper) / 2 / seen.now! - 1), bucket.density * seen.now!]) }]
+    return [{ card, fit, now: seen.now, ink: INKS[index % INKS.length], odds: chanceOfMove(seen.ranges, seen.shares, curve, seen.now), points: line.map(bucket => [((bucket.lower + bucket.upper) / 2 / seen.now! - 1), bucket.density * seen.now!]) }]
   }), [cards, tickers, edges, at, series, span])
   const peak = Math.max(...lines.flatMap(line => line.points.map(point => point[1]))) || 1
   const x = (move: number) => Math.round((move + span) / (2 * span) * WIDE * 10) / 10
@@ -131,7 +131,11 @@ function Overlay({ cards, tickers, edges, span }: { cards: Card[]; tickers: Tick
       {[-span, -span / 2, 0, span / 2, span].map(move => <text key={move} x={x(move)} y={TALL - 8} textAnchor={move === -span ? 'start' : move === span ? 'end' : 'middle'}>{move ? `${move > 0 ? '+' : ''}${Math.round(move * 1000) / 10}%` : 'Now'}</text>)}
     </svg>
     <ul>
-      {lines.map(line => <li key={line.card.id}><i style={{ background: line.ink }} /><Link href={line.card.href}><b>{line.card.title}</b>{line.card.note && <>, {line.card.note.replace(/^In /, 'in ')}</>}</Link><span>A 20% fall: {line.odds.fall}. A 20% rise: {line.odds.rise}.</span></li>)}
+      {lines.map(line => <li key={line.card.id}><i style={{ background: line.ink }} /><Link href={line.card.href}><b>{line.card.title}</b>{line.card.note && <>, {line.card.note.replace(/^In /, 'in ')}</>}</Link><span>A 20% fall: {line.odds.fall}. A 20% rise: {line.odds.rise}.</span>
+        {/* Another curve for the same date, moved onto this one's prices, opens this chart as the person's own view: the trade that pays where the two differ. */}
+        {at === null && lines.filter(other => other !== line && other.card.at === line.card.at).map(other =>
+          <Link key={other.card.id} className="pin-trade" href={`${line.card.href}&v=${encodeURIComponent(encodeCurve(reshape(other.fit, line.now / other.now, 1)))}`}>Trade as {other.card.title}</Link>)}
+      </li>)}
     </ul>
   </div>
 }
