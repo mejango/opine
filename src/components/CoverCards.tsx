@@ -24,8 +24,8 @@ export function CoverCards({ cards, shared, pinned }: { cards: Card[]; /** The c
     // The shared axis is the middle card's by width: near dates stand narrow in it, far ones run off its sides.
     const frames = firsts.map(first => plotOf(first.ranges, first.shares)).sort((a, b) => (a.high - a.low) - (b.high - b.low))
     const middle = frames[Math.floor(frames.length / 2)]
-    // How far each card's own axis runs from its price now, as a part of that price: what a shared axis of moves is sized from.
-    const reaches = Object.fromEntries(firsts.flatMap(first => { const { low, high } = plotOf(first.ranges, first.shares); return first.spot ? [[first.id, Math.max(1 - low / first.spot, high / first.spot - 1)]] : [] }))
+    // How far from its price now each card's curve still holds a fiftieth of its chance, as a part of that price: what a shared axis of moves is sized from.
+    const reaches = Object.fromEntries(firsts.flatMap(first => { const { curve } = plotOf(first.ranges, first.shares); return first.spot && curve ? [[first.id, Math.max(1 - curve.quantile(.02) / first.spot, curve.quantile(.98) / first.spot - 1)]] : [] }))
     return { edges: Object.fromEntries(firsts.map(first => [first.id, rangeEdges(first.ranges)])), frame: shared && middle ? { low: middle.low, high: middle.high } : undefined, reaches }
   }, [cards, shared])
   const pins = usePins(pinned ? cards.map(card => card.past).join('.') : ''), router = useRouter(), dragged = useRef<string>(undefined)
@@ -76,8 +76,8 @@ function LiveCard({ card, tickers, edges, frame, priced, span }: { card: Card; t
   const size = useMemo(() => depth(card.tickers), [card])
   const old = usePast(card.past), trail = useTrail(card.past)
   const shown = old && old !== 'absent' ? old : { ranges: implied.ranges, shares: implied.shares, now: spot }
-  // Charts of different assets can share an axis of moves from each one's price now, so their widths and leans compare.
-  const { axis } = usePastState(), move = priced && axis === 'move' && !!shown.now
+  // Charts can share an axis of moves from each one's price now, so the widths and leans of different assets compare.
+  const { axis } = usePastState(), move = axis === 'move' && !!shown.now
   const moved = useMemo(() => move ? moveFrame(shown.now!, span) : undefined, [move, shown.now, span])
   // A past hour is drawn on the live axis. Its own would move with whichever far strikes had a price that hour.
   const held = useMemo(() => { if (frame || !old || old === 'absent') return frame; const { low, high } = plotOf(implied.ranges, implied.shares); return { low, high } }, [frame, old, implied])
@@ -94,7 +94,7 @@ function Opening() {
 }
 
 const INKS = ['var(--cta)', 'var(--blue)', 'var(--win)', 'var(--lose)', '#7a4fa3', 'var(--ink)']
-const WIDE = 640, TALL = 250, HEAD = 14, FOOT = 222
+const WIDE = 640, TALL = 250, HEAD = 26, FOOT = 222
 
 /** The pinned charts as one: every curve over the same moves from its own price now, on one height, so their areas compare. */
 function Overlay({ cards, tickers, edges, span }: { cards: Card[]; tickers: Tickers; edges: Record<string, number[]>; span: number }) {
@@ -113,11 +113,20 @@ function Overlay({ cards, tickers, edges, span }: { cards: Card[]; tickers: Tick
   }), [cards, tickers, edges, at, series, span])
   const peak = Math.max(...lines.flatMap(line => line.points.map(point => point[1]))) || 1
   const x = (move: number) => Math.round((move + span) / (2 * span) * WIDE * 10) / 10
+  // Each curve is named at its top; the leftmost name hangs left of its peak and the rightmost right, so close peaks do not share a spot.
+  const tops = lines.map(line => ({ line, top: line.points.reduce((best, point) => point[1] > best[1] ? point : best) })).sort((a, b) => a.top[0] - b.top[0])
   const y = (density: number) => Math.round((FOOT - density / peak * (FOOT - HEAD)) * 10) / 10
   return <div className="pin-overlay">
     <svg viewBox={`0 0 ${WIDE} ${TALL}`} role="img" aria-label="The pinned charts on one axis of moves from the price now">
       <line className="mini-now" x1={x(0)} x2={x(0)} y1={FOOT} y2={HEAD} />
-      {lines.map(line => <path key={line.card.id} fill="none" stroke={line.ink} strokeWidth="2" strokeLinejoin="round" d={line.points.map(([move, density], index) => `${index ? 'L' : 'M'}${x(move)},${y(density)}`).join(' ')} />)}
+      {/* Each curve is filled with dots of its own ink, set off from the next curve's so both show where they overlap. */}
+      <defs>{lines.map((line, index) => <pattern key={line.card.id} id={`over-${line.card.id}`} width="7" height="7" patternUnits="userSpaceOnUse" patternTransform={`translate(${index * 3.5} ${index * 2.5})`}>
+        <circle cx="2" cy="2" r="1.6" fill={line.ink} /><circle cx="5.5" cy="5" r="1.1" fill={line.ink} opacity=".6" />
+      </pattern>)}</defs>
+      {lines.map(line => <path key={line.card.id} fill={`url(#over-${line.card.id})`} fillOpacity=".55" stroke="none" d={`M${x(line.points[0][0])},${FOOT} ${line.points.map(([move, density]) => `L${x(move)},${y(density)}`).join(' ')} L${x(line.points[line.points.length - 1][0])},${FOOT} Z`} />)}
+      {lines.map(line => <path key={line.card.id} fill="none" stroke={line.ink} strokeWidth="2.2" strokeLinejoin="round" d={line.points.map(([move, density], index) => `${index ? 'L' : 'M'}${x(move)},${y(density)}`).join(' ')} />)}
+      {tops.map(({ line, top }, index) => <text key={line.card.id} className="pin-name" style={{ fill: line.ink }} x={x(top[0]) + (tops.length < 2 ? 0 : index === 0 ? -8 : index === tops.length - 1 ? 8 : 0)} y={y(top[1]) - 7}
+        textAnchor={tops.length < 2 ? 'middle' : index === 0 ? 'end' : index === tops.length - 1 ? 'start' : 'middle'}>{line.card.title}</text>)}
       <line className="chart-axis" x1="0" x2={WIDE} y1={FOOT} y2={FOOT} />
       {[-span, -span / 2, 0, span / 2, span].map(move => <text key={move} x={x(move)} y={TALL - 8} textAnchor={move === -span ? 'start' : move === span ? 'end' : 'middle'}>{move ? `${move > 0 ? '+' : ''}${Math.round(move * 1000) / 10}%` : 'Now'}</text>)}
     </svg>

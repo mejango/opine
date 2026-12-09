@@ -4,7 +4,9 @@ import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'rea
 import type { Coefficients } from '@/domain/distribution'
 import { trailOpacity, type Candle } from '@/domain/history'
 import { change, costNow, expectedPnl, holding, prepare, pickTrade, regionOf, withRegion, worthTaking, restLimit, SLIPPAGE, targetAtStrikes, volAtPrice, type BookOption, type HeldLeg, type Prepared, type Refusal, type Specs , type Region } from '@/domain/orders'
-import { densityLine, liftedCurve, liftedLine, shareWithin, levelled, NUDGE, type Lift, encodeCurve, formatPrice, lean, middleSlope, movedShareAtOrAbove, peak as sharpened, plotOf, rangeEdges, tilt, priceCurve, reshape, type RangeBin, chanceEitherSide, chanceWithin, formatChance, middlePrice } from '@/domain/ranges'
+import { densityLine, liftedCurve, liftedLine, shareWithin, levelled, NUDGE, type Lift, encodeCurve, formatMove, formatPrice, lean, middleSlope, movedShareAtOrAbove, peak as sharpened, plotOf, rangeEdges, tilt, priceCurve, reshape, type RangeBin, chanceEitherSide, chanceWithin, formatChance, middlePrice } from '@/domain/ranges'
+import { usePastState } from '@/lib/past'
+import { AxisSwitch } from './TimeBar'
 
 import { Trade } from './Trade'
 
@@ -66,6 +68,8 @@ export function DistributionChart(props: Props) {
 }
 
 function Chart({ hidden, depth, lead, past, trail, candles, ranges, shares, now, band, mine, onMine, book, specs, reprice, forward, years, held: holdings, base, balance, restingCount, subaccountId, sharePath, settleDate, onTraded, onShaping, children }: Props & { onShaping: (on: boolean) => void }) {
+  // Dollar prices along the axis, or each as its move from the price now: one choice for the whole site.
+  const moves = usePastState().axis === 'move'
   const drag = useRef<{ x: number; y: number; width: number; moved: boolean; armed: boolean; timer?: ReturnType<typeof setTimeout>; from: Coefficients; median: number; grab: 'body' | 'left' | 'right'; at: number; /** The anchor the press landed on, if any. */ on?: 'body' | 'left' | 'right' | 'leftShoulder' | 'rightShoulder' } | null>(null)
   // A finger must rest on the chart for a moment before it shapes the curve, so a swipe still scrolls the page.
   const HOLD_MS = 180
@@ -706,16 +710,17 @@ function Chart({ hidden, depth, lead, past, trail, candles, ranges, shares, now,
         {!sticks && <>
         {ticks.map(tick => <text key={tick}
           x={x(tick)} y={HEIGHT - 28} textAnchor={x(tick) < 40 ? 'start' : x(tick) > width - 40 ? 'end' : 'middle'}>
-          {formatPrice(tick)}
+          {moves && now ? formatMove(tick, now) : formatPrice(tick)}
         </text>)}
         {probe === null && open && wins?.flatMap(stretch => [stretch.from, stretch.to]).filter((price): price is number => price !== null && price > low && price < high)
           .map(price => <line key={price} className="chart-even" pointerEvents="none" x1={x(price)} x2={x(price)} y1={axis} y2={plotTop} />)}
         {reading ? probe !== null && <line className="chart-probe" pointerEvents="none" x1={x(reading.at)} x2={x(reading.at)} y1={axis} y2={plotTop} />
-          : <text x={plotLeft + plotWidth / 2} y={HEIGHT - 6} textAnchor="middle">Price at expiry (USD)</text>}
+          : <text x={plotLeft + plotWidth / 2} y={HEIGHT - 6} textAnchor="middle">{moves && now ? 'Move from the price now' : 'Price at expiry (USD)'}</text>}
         </>}
       </svg>
     <div className="distribution-legend">
       {depth && <span className="chart-note">{depth}</span>}
+      <span className="chart-note"><AxisSwitch /></span>
       {hovered ? <b className="chart-read">{hovered === candles?.live ? 'Now' : `${hour.format(hovered.t * 1000)} UTC`}: {hovered.spot > 0 && `price ${formatPrice(hovered.spot)}, `}even odds at {formatPrice(hovered.middle)}</b> : reading && <b className="chart-read">{formatPrice(reading.at)}: {reading.sides.below} below, {reading.sides.above} above{reading.mineAbove !== undefined && `. You say ${formatChance(reading.mineAbove)} above`}</b>}
       {sticks ? <><span className="distribution-body">Middle half of the odds</span><span className="distribution-wick">All but 1 in 10 each way</span><span className="distribution-spot">Price then</span></> : <>
       <span className="distribution-crowd">Market</span>

@@ -7,7 +7,7 @@ import { listAssets, readAsset, readTickers } from '@/lib/derive'
 import { depthOf, fullDay, parseChain, serverNow, until, type Expiry } from '@/lib/derive-wire'
 import { CoverCards } from './CoverCards'
 import { Pick } from './Pick'
-import { TimeBar } from './TimeBar'
+import { AxisSwitch, TimeBar } from './TimeBar'
 
 const WEEK = 7 * 24 * 60 * 60
 const LEAD = ['ETH', 'BTC']
@@ -88,7 +88,7 @@ export async function AssetDates({ wanted }: { wanted: string }) {
     <h1>Where will{' '}
       <Pick key={asset} label="Asset" value={asset} options={assets.map(item => ({ value: item, text: item, href: `/?asset=${item}&expiry=all` }))} /> be?
     </h1>
-    <TimeBar query={`asset=${asset}`} trail />
+    <TimeBar query={`asset=${asset}`} trail axes />
     {expiries.length ? <Dates asset={asset} expiries={expiries} /> : <p className="error" role="alert">Derive lists no {asset} option dates right now.</p>}
   </>
 }
@@ -106,7 +106,7 @@ export async function Dates({ asset, expiries, current }: { asset: string; expir
   if (!cards.length) return null
   const now = serverNow()
   return <section className="other-dates">
-    {current && <h2 className="cover-date"><span className="stacked-only">What will {asset} be</span><span className="beside-only">How about {asset}</span> on other dates?</h2>}
+    {current && <div className="other-head"><h2 className="cover-date"><span className="stacked-only">What will {asset} be</span><span className="beside-only">How about {asset}</span> on other dates?</h2><AxisSwitch /></div>}
     <CoverCards shared cards={cards.map(({ expiry, tickers }) => ({ past: `${asset}-${expiry.date}`, id: expiry.date, title: `In ${until(expiry.at, now)}`, note: fullDay.format(expiry.at * 1000), href: `/?asset=${asset}&expiry=${expiry.date}`, prefix: `${asset}-${expiry.date}-`, at: expiry.at, tickers, current: expiry.date === current }))} />
   </section>
 }

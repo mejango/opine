@@ -386,7 +386,7 @@ body:has(.cover) main { padding-top: 0; }
 /* Back through the saved hours: a slim slider, the hour on show, and the way back to live. */
 .time-bar { display: flex; align-items: center; gap: 12px; margin: -6px 0 18px; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .time-bar input { flex: 0 1 220px; min-width: 0; height: 20px; margin: 0; accent-color: var(--accent); cursor: ew-resize; }
-.time-bar button, .hint > button { padding: 0; border: 0; background: none; cursor: pointer; font: inherit; color: var(--muted); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
+.time-bar button, .time-axis button, .hint > button { padding: 0; border: 0; background: none; cursor: pointer; font: inherit; color: var(--muted); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; }
 .time-bar button[aria-pressed="true"] { color: var(--accent); font-weight: 650; text-decoration: none; cursor: default; }
 .time-bar button[aria-pressed="true"]::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: var(--accent); vertical-align: 1px; }
 .time-stale { color: var(--muted); font-style: italic; }
@@ -395,6 +395,11 @@ body:has(.cover) main { padding-top: 0; }
 .time-more, .time-more > span { display: flex; align-items: center; gap: 10px; }
 .time-more { flex: 0 0 100%; gap: 18px; }
 .time-view { flex: 0 0 100%; display: flex; gap: 5px; }
+/* Over a gallery: the choice of axis, at the right end of the slider's row. */
+.time-axis { margin-left: auto; display: flex; gap: 5px; font-size: 13px; color: var(--muted); }
+.chart-note .time-axis { font-size: inherit; pointer-events: auto; }
+.other-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.time-axis button[aria-pressed="true"]::before { content: none; }
 :is(.time-more, .time-view) button[aria-pressed="true"]::before { content: none; }
 .cover-card[data-absent] { opacity: .35; }
 /* Pinning sits beside each card's link, under its figures. */
@@ -416,6 +421,7 @@ body:has(.cover) main { padding-top: 0; }
 .pin-overlay { max-width: 900px; padding: 14px 16px 12px; border: 1px solid var(--line); background: color-mix(in srgb, var(--sunk) 45%, transparent); }
 .pin-overlay svg { display: block; width: 100%; height: auto; }
 .pin-overlay text { font-size: 11px; fill: var(--muted); font-variant-numeric: tabular-nums; }
+.pin-overlay .pin-name { font-size: 12px; font-weight: 650; }
 @media (max-width: 600px) { .pin-overlay text { font-size: 20px; } .pin-overlay path { stroke-width: 3.5; } }
 .pin-overlay ul { display: flex; flex-wrap: wrap; gap: 8px 28px; margin: 10px 0 0; padding: 0; list-style: none; font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .pin-overlay li { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; }
