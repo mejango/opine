@@ -14,9 +14,11 @@ const round = (value: number) => `${value < 0 ? '-' : ''}$${Math.round(Math.abs(
 const REFUSALS: Record<Refusal['refused'], string> = {
   small: 'Too small to trade here. Try a larger amount.',
   unpriced: 'The book has no prices to build this trade right now.',
+  fruitless: 'This bet costs more than it can pay right now.',
+  narrow: 'Too small a region to bet against after fees. Widen it.',
   agrees: 'Your shape matches the market, so there is nothing to trade.',
   'needs-selling': 'This view needs options sold, so it can only be taken now.',
-  losing: 'Too close to the market to beat the fees. Draw your curve further from it.',
+  losing: 'By your curve this loses on average after fees.',
 }
 
 /**

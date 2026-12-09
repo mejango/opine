@@ -3,8 +3,8 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { Coefficients } from '@/domain/distribution'
 import { trailOpacity, type Candle } from '@/domain/history'
-import { change, costNow, expectedPnl, holding, prepare, worthTaking, restLimit, SLIPPAGE, targetAtStrikes, volAtPrice, type BookOption, type HeldLeg, type Prepared, type Refusal, type Specs } from '@/domain/orders'
-import { densityLine, encodeCurve, formatPrice, lean, middleSlope, movedShareAtOrAbove, peak as sharpened, plotOf, rangeEdges, tilt, priceCurve, reshape, type RangeBin, chanceEitherSide, chanceWithin, formatChance, middlePrice } from '@/domain/ranges'
+import { change, costNow, expectedPnl, holding, prepare, pickTrade, entryCosts, regionOf, withRegion, worthTaking, restLimit, SLIPPAGE, targetAtStrikes, volAtPrice, type BookOption, type HeldLeg, type Prepared, type Refusal, type Specs , type Region } from '@/domain/orders'
+import { densityLine, liftedCurve, liftedLine, shareWithin, levelled, NUDGE, type Lift, encodeCurve, formatPrice, lean, middleSlope, movedShareAtOrAbove, peak as sharpened, plotOf, rangeEdges, tilt, priceCurve, reshape, type RangeBin, chanceEitherSide, chanceWithin, formatChance, middlePrice } from '@/domain/ranges'
 
 import { Trade } from './Trade'
 
@@ -84,14 +84,16 @@ function Chart({ note, hidden, depth, lead, past, trail, candles, ranges, shares
   type Anchor = 'left' | 'body' | 'right'
   // The picked anchor and its handle: the vector, in the drawing's units, from the anchor to the handle's outer end.
   const [picked, setPicked] = useState<{ anchor: Anchor; dx: number; dy: number; /** While an end is pulled: where the hand is, so that end stays under it as the curve moves. */ tip?: readonly [number, number]; inner?: boolean } | null>(null)
-  const handling = useRef<{ from: Coefficients; anchor: Anchor; ax: number; ay: number; v0: [number, number]; inner: boolean } | null>(null)
+  const handling = useRef<{ id: number; from: Coefficients; anchor: Anchor; ax: number; ay: number; v0: [number, number]; inner: boolean } | null>(null)
+  // The handle of the selection being held: a side, or the top.
+  const grip = useRef<{ kind: 'from' | 'to' | 'top' | 'tilt'; region: Region; side: number; cy: number; y0: number; rise0: number; height: number } | null>(null)
   const lift = (event: { pointerId: number }) => { fingers.current.delete(event.pointerId); pinch.current = null; release() }
   // What the wheel listener below reshapes: it is attached once, so it reads the latest shape from here.
   const reshaping = useRef<{ shape: Coefficients | null; move?: (from: Coefficients, times: number, spread: number) => void }>({ shape: null })
   useEffect(() => {
     const chart = element.current
     // Once the hold has registered, the page must not scroll under the finger. React's own touch listeners cannot stop it.
-    const stay = (event: TouchEvent) => { if ((drag.current?.armed || pinch.current || handling.current) && event.cancelable) event.preventDefault() }
+    const stay = (event: TouchEvent) => { if ((drag.current?.armed || pinch.current || handling.current || grip.current) && event.cancelable) event.preventDefault() }
     // A trackpad pinch arrives as a wheel event with the control key set. Without this the browser zooms the page.
     const squeeze = (event: WheelEvent) => {
       const { shape, move } = reshaping.current
@@ -104,9 +106,9 @@ function Chart({ note, hidden, depth, lead, past, trail, candles, ranges, shares
     return () => { chart?.removeEventListener('touchmove', stay); chart?.removeEventListener('wheel', squeeze) }
   }, [])
   const element = useRef<SVGSVGElement>(null)
-  // A press anywhere off the chart puts the handle away too.
+  // A press anywhere off the chart puts the handle away too, unless a finger is holding it.
   useEffect(() => {
-    const away = (event: PointerEvent) => { if (!element.current?.contains(event.target as Node)) setPicked(null) }
+    const away = (event: PointerEvent) => { if (!handling.current && !element.current?.contains(event.target as Node)) setPicked(null) }
     document.addEventListener('pointerdown', away)
     return () => document.removeEventListener('pointerdown', away)
   }, [])
@@ -134,17 +136,23 @@ function Chart({ note, hidden, depth, lead, past, trail, candles, ranges, shares
   const [hoveredAnchor, setHoveredAnchor] = useState<'left' | 'leftShoulder' | 'body' | 'rightShoulder' | 'right' | null>(null)
   // The candle under a mouse, which says its own numbers without being picked.
   const [over, setOver] = useState<number | null>(null)
+  // How far each selected region is raised or lowered, and leant. Only the region's own stretch of the curve shows it;
+  // the rest of the curve stays as it was.
+  const [lifts, setLifts] = useState<Lift[]>([])
+  // The person's curve: the one they drew, or the market's, with their raised and lowered stretches on it.
   const own = useMemo(() => {
-    if (!mine) return null
-    const curve = priceCurve(mine)
-    const line = densityLine(curve, low, high)
+    const drawn = mine ?? (lifts.length ? fit : null)
+    if (!drawn) return null
+    const curve = lifts.length ? liftedCurve(priceCurve(drawn), lifts, low, high) : priceCurve(drawn)
+    // The line as drawn keeps the rest of the curve where it was; the line the numbers are read from is scaled back to a whole.
+    const fair = densityLine(curve, low, high), line = lifts.length ? liftedLine(priceCurve(drawn), lifts, low, high) : fair
     // Without a market curve there is nothing to compare against, so the user's numbers are withheld, not guessed.
-    if (!market) return { line }
+    if (!market) return { line, fair, curve }
     const above = (price: number | null, open: number) => price === null ? open : movedShareAtOrAbove(ranges, shares, market, curve, price)
     // The range where the user and the market differ most, to read the disagreement back.
     const gaps = ranges.map((range, index) => ({ range, market: shares[index], mine: above(range.lower, 1) - above(range.upper, 0) }))
-    return { line, above, shares: gaps.map(gap => gap.mine) }
-  }, [mine, market, ranges, shares, low, high])
+    return { line, fair, curve, above, shares: gaps.map(gap => gap.mine) }
+  }, [mine, lifts, fit, market, ranges, shares, low, high])
   // The band's reach on each bar that has both edges: the lowest and highest density the two shapes and the estimate give it.
   const bands = band ? bars.flatMap(bar => {
     if (bar.tail) return []
@@ -169,12 +177,37 @@ function Chart({ note, hidden, depth, lead, past, trail, candles, ranges, shares
     clearTimeout(copiedTimer.current)
     copiedTimer.current = setTimeout(() => setCopied(false), 2_000)
   }
-  const editMine = (next: Coefficients | null) => { setReceipt(null); onMine?.(next) }
+  const editMine = (next: Coefficients | null) => { setReceipt(null); if (next) { setRegions([]); setLifts([]) } onMine?.(next) }
   const editAmount = (next: string) => { setReceipt(null); setAmount(next) }
   const editMode = (next: 'take' | 'rest') => { setReceipt(null); setMode(next) }
   // A held position is changed by trading the difference now: selling part of it cannot wait on the book as a buy can.
   const changing = !!holdings?.length, mode = changing ? 'take' : chosen
+  // The part of the curve that is bet on. None is the whole curve. A click off the curve selects from that column out to
+  // the end of the chart, which one option covers; a drag selects the columns it crosses. The selection's sides resize
+  // it and its top raises or lowers the curve there. Not while a held position is being changed.
+  const [regions, setRegions] = useState<Region[]>([])
+  // The region under a press that has not been let go of yet.
+  const [sweep, setSweep] = useState<Region | null>(null)
+  const pressedAt = useRef<number | null>(null)
+  // While a handle is held the side panel stays as it is: if it closed when a region opened out to the whole chart, the
+  // chart would resize under the pointer and the region would flip back and forth.
+  const [gripping, setGripping] = useState(false)
+  const canPick = !!onMine && !changing && !past && !candles
+  const ranging = canPick && regions.length > 0
+  // Where a bet of this amount would give up much of itself to fees and a thin book the moment it is placed.
+  const costly = useMemo(() => canPick && book && specs && now && Number(amount) > 0 ? entryCosts({ strikes: edges, book, specs, spot: now, amount: Number(amount), mode }).filter(column => column.lost > .1) : [], [canPick, book, specs, now, amount, mode, edges])
+  const mineLine = own?.line ?? line
+  // A picked region is bet on, unless the person's curve gives it less chance than the market does: then against it.
+  const shareIn = (of: NonNullable<typeof line>) => regions.reduce((sum, region) => sum + shareWithin(of, region.from, region.to), 0)
+  const said = regions.length && mineLine && line ? { market: shareIn(line), mine: shareIn(own?.fair ?? line) } : null
+  // Each selected region with how it was raised and leant: what its bet pays in proportion to.
+  const staked = regions.map(region => { const lift = lifts.find(each => each.from === region.from && each.to === region.to); return { ...region, rise: lift?.rise, tilt: lift?.tilt } })
+  // Regions the person raised or lowered say so themselves; ones left alone go by the curve against the market.
+  const stance = said && said.mine < said.market - .003 ? 'less' as const : 'more' as const
   const holdKey = holdings?.map(leg => `${leg.option.name}:${leg.amount}`).join() ?? ''
+  // A position that changed (a fill, a close) is a new starting point: regions picked before it are gone.
+  const [heldAs, setHeldAs] = useState(holdKey)
+  if (heldAs !== holdKey) { setHeldAs(holdKey); setRegions([]); setLifts([]) }
   // The amount starts at what the position can lose as it stands, so leaving it alone asks for nothing more.
   const [sizedFor, setSizedFor] = useState('')
   const [baseAmount, setBaseAmount] = useState<string | null>(null)
@@ -191,16 +224,19 @@ function Chart({ note, hidden, depth, lead, past, trail, candles, ranges, shares
   // or the mode changes, or when the user asks. Live prices show beside the button, not in the orders. It is never
   // rebuilt on a timer: a small move in the book can pick quite different orders, and the trade must not change unasked.
   const [asked, setAsked] = useState(0)
-  const intentKey = `${mine?.join() ?? ''}|${amount}|${mode}|${holdKey}`
-  const key = mine && market && own?.shares && book && specs && now ? `${intentKey}|${asked}` : ''
+  const intentKey = ranging ? `range ${staked.map(region => `${region.from ?? ''}:${region.to ?? ''}:${region.rise ?? ''}:${region.tilt ?? ''}`).join()}:${stance}|${amount}|${mode}` : `${mine?.join() ?? ''}|${lifts.map(lift => `${lift.from}:${lift.to}:${lift.rise}`).join()}|${amount}|${mode}|${holdKey}`
+  const key = (ranging || ((mine || lifts.length) && market && own?.shares)) && book && specs && now ? `${intentKey}|${asked}` : ''
   const [trade, setTrade] = useState<{ key: string; prepared: Prepared | Refusal; after: number[] | null } | null>(null)
   if ((trade?.key ?? '') !== key && !((shaping || engaged) && trade)) {
-    if (!key || !mine || !market || !own?.shares || !book || !specs || !now) setTrade(null)
+    if (ranging && key && book && specs && now) setTrade({ key, after: null, prepared: pickTrade({ regions: staked, against: stance === 'less', strikes: edges, frame: { low, high }, book, specs, spot: now, amount: Number(amount) / (mode === 'take' ? 1 + SLIPPAGE : 1), mode }) })
+    else if (!key || !own?.curve || !market || !own.shares || !book || !specs || !now) setTrade(null)
     else {
-      const user = priceCurve(mine)
+      const user = own.curve
       // A Take is sized a little under the amount, so the book can move against it before the press and still fit.
       const knots = targetAtStrikes(ranges, shares, own.shares)
-      const prepared = changing ? change({ knots, book, specs, spot: now, amount: Number(amount), held: holdings! })
+      // The market's own shape, selected whole and not yet moved, is nothing to trade.
+      const prepared: Prepared | Refusal = !changing && fit && !lifts.length && mine?.join() === fit.join() ? { refused: 'agrees' }
+        : changing ? change({ knots, book, specs, spot: now, amount: Number(amount), held: holdings! })
         : worthTaking(dollars => prepare({ knots, book, specs, spot: now, amount: dollars / (mode === 'take' ? 1 + SLIPPAGE : 1), mode, limit: option => restLimit(option, user, market, specs.tick) }), Number(amount), user)
       // Resting buys become the best bids, which is how they move the shape everyone sees. If any bid's vol cannot be
       // found, the moved shape is withheld.
@@ -318,14 +354,15 @@ function Chart({ note, hidden, depth, lead, past, trail, candles, ranges, shares
   const reach = handleAt && picked ? picked.tip ? [(picked.tip[0] - handleAt.x) * (picked.inner ? -1 : 1), (picked.tip[1] - handleAt.y) * (picked.inner ? -1 : 1)] : [picked.dx, picked.dy] : null
   const handle = handleAt && reach ? { ends: [[handleAt.x + reach[0], handleAt.y + reach[1]], [handleAt.x - reach[0], handleAt.y - reach[1]]] } : null
   const grabKnob = (event: React.PointerEvent<SVGGElement>) => {
-    if (event.button !== 0 || !handleAt || !picked || !shape) return
+    // One finger holds a handle at a time.
+    if (event.button !== 0 || !handleAt || !picked || !shape || handling.current) return
     event.stopPropagation()
     event.currentTarget.setPointerCapture(event.pointerId)
     const inner = event.currentTarget.dataset.inner === '1'
-    handling.current = { from: shape, anchor: picked.anchor, ax: handleAt.x, ay: handleAt.y, v0: inner ? [-picked.dx, -picked.dy] : [picked.dx, picked.dy], inner }
+    handling.current = { id: event.pointerId, from: shape, anchor: picked.anchor, ax: handleAt.x, ay: handleAt.y, v0: inner ? [-picked.dx, -picked.dy] : [picked.dx, picked.dy], inner }
     setShaping(true); onShaping(true)
   }
-  const dropKnob = (event: React.PointerEvent<SVGGElement>) => { event.stopPropagation(); handling.current = null; if (picked) setPicked({ anchor: picked.anchor, dx: picked.dx, dy: picked.dy }); release() }
+  const dropKnob = (event: React.PointerEvent<SVGGElement>) => { event.stopPropagation(); if (event.pointerId !== handling.current?.id) return; handling.current = null; if (picked) setPicked({ anchor: picked.anchor, dx: picked.dx, dy: picked.dy }); release() }
   // Candles: one slot per saved hour and a last one for now, on a price scale of their own running up the drawing.
   // The top is kept clear for the slider that sits in the corner.
   const sticks = candles ? (() => {
@@ -362,14 +399,117 @@ function Chart({ note, hidden, depth, lead, past, trail, candles, ranges, shares
   // The key to the marks shows once the pointer has rested on the chart, and goes when it moves again.
   const [dwell, setDwell] = useState(false)
   const resting = useRef<ReturnType<typeof setTimeout>>(undefined)
-  if (drawn !== (!!mine && (drawn || !shaping))) setDrawn(!drawn)
-  const open = (drawn || changing) && !candles
+  if (drawn !== ((!!mine || lifts.length > 0) && (drawn || !shaping))) setDrawn(!drawn)
+  const open = (drawn || changing || gripping || ranging) && !candles
   // Where the trade on show stops losing: marked on the chart, with the chance of ending on the winning side.
-  const shown = standing ?? (mine && trade ? trade.prepared : null)
+  const shown = standing ?? ((ranging || mine || lifts.length) && trade ? trade.prepared : null)
   const wins = shown && 'legs' in shown && market ? shown.regions : null
   const chance = wins?.length && market ? chanceWithin(wins, ranges, shares, market, own?.above) : undefined
-  const expected = useMemo(() => mine && shown && 'legs' in shown ? expectedPnl(shown.pnl, priceCurve(mine)) : undefined, [mine, shown])
-  const canReset = changing ? (mine !== base || amount !== baseAmount) : !!own
+  // What the trade makes on average if the person's curve is right. Nothing to say until they have one of their own.
+  const expected = useMemo(() => own?.curve && shown && 'legs' in shown ? expectedPnl(shown.pnl, own.curve) : undefined, [own, shown])
+  const canReset = changing ? (mine !== base || amount !== baseAmount) : ranging || !!own
+  const priceAt = (event: { clientX: number; currentTarget: Element }) => { const bounds = event.currentTarget.getBoundingClientRect(); return clamp(low + ((event.clientX - bounds.left) / bounds.width * width - plotLeft) / plotWidth * span) }
+  const sameAs = (one: Region) => (other: Region) => other.from === one.from && other.to === one.to
+  // A picked region is raised a little on the curve, so the bet on it shows. A region it replaces takes its own rise
+  // and lean with it: only the regions on show shape the curve.
+  const pickRegion = (next: Region) => {
+    const kept = withRegion(regions, next)
+    setReceipt(null)
+    setRegions(kept)
+    setLifts(all => [...all.filter(lift => kept.some(sameAs(lift)) && !sameAs(lift)(next)), all.find(sameAs(next)) ?? { ...next, rise: NUDGE }])
+  }
+  // Letting go of a press settles the region; a press taken away (a scroll, a lost pointer) leaves the last one standing.
+  const endPick = (event: { clientX: number; currentTarget: Element }, settle: boolean) => {
+    const from = pressedAt.current
+    pressedAt.current = null
+    setSweep(null)
+    const next = settle && from !== null && now ? regionOf(edges, now, from, priceAt(event)) : null
+    if (next) pickRegion(next)
+  }
+  // Each selected region as drawn: it stands on the axis and its top is the person's curve. A press not yet let go of
+  // shows beside the regions it would leave standing.
+  const whole = mineLine?.map((bucket, index) => `${index ? 'L' : 'M'}${x((bucket.lower + bucket.upper) / 2)},${round(Math.max(plotTop, Math.min(axis, y(Math.min(bucket.density, peak)))))}`).join(' ')
+  const zones = (canPick && mineLine && line ? sweep ? withRegion(regions, sweep) : regions : []).flatMap(selected => {
+    const from = selected.from ?? low, to = selected.to ?? high, inside = mineLine!.filter(bucket => bucket.upper > from && bucket.lower < to)
+    if (!inside.length) return []
+    const at = (bucket: { density: number }) => round(Math.max(plotTop, Math.min(axis, y(Math.min(bucket.density, peak)))))
+    const xl = x(from), xr = x(to)
+    const points = inside.map(bucket => ({ x: x(Math.max(from, Math.min(to, (bucket.lower + bucket.upper) / 2))), y: at(bucket) }))
+    // The top's handle sits on the line, halfway across. Found by price, not by pixels, so it holds still as the chart resizes.
+    const centre = (from + to) / 2, top = { x: round((xl + xr) / 2), y: at(inside.find(bucket => bucket.upper >= centre) ?? inside[inside.length - 1]) }
+    const edge = `M${xl},${points[0].y} ${points.map(point => `L${point.x},${point.y}`).join(' ')} L${xr},${points[points.length - 1].y}`
+    // The bar through the top leans the rise: turned, it raises one side of the region over the other.
+    const lift = lifts.find(sameAs(selected)), bar = lift ? Math.max(18, Math.min(40, (xr - xl) / 2)) : 0
+    const unit = Math.max(axis - top.y, 12) / (1 + (lift?.rise ?? 0)), slant = (lift?.tilt ?? 0) * unit
+    return [{ region: selected, xl, xr, top, bar, unit, slant, sides: [round((axis + points[0].y) / 2), round((axis + points[points.length - 1].y) / 2)], area: `${edge} L${xr},${axis} L${xl},${axis} Z` }]
+  })
+  // A side's dot sits halfway up its edge of the selection, so it moves as the curve there rises and falls. For a drawn
+  // curve the selection is the whole chart, and its sides are the chart's ends.
+  const ends = own ? [own.line[0], own.line[own.line.length - 1]].map(bucket => round((axis + y(Math.min(bucket.density, peak))) / 2)) : [axis, axis]
+  // Which handle of the selection a press lands on: a region's top, or one of its sides. A finger gets more room.
+  const gripAt = (event: { clientX: number; clientY: number; pointerType?: string }) => {
+    const [sx, sy] = spot(event), reach = event.pointerType === 'touch' ? 22 : 14
+    // A drawn curve is the whole chart selected: its two sides sit at the chart's ends, to be drawn in.
+    if (!regions.length && !sweep && own && canPick) {
+      if (Math.hypot(sx - x(low), sy - ends[0]) <= reach) return { kind: 'from' as const, zone: null, side: 1 }
+      if (Math.hypot(sx - x(high), sy - ends[1]) <= reach) return { kind: 'to' as const, zone: null, side: 1 }
+    }
+    if (sweep) return null
+    // The nearest dot within reach is the one held: a region's top, a side, or an end of its bar.
+    const dots = zones.flatMap(zone => [
+      { kind: 'top' as const, zone, side: 1, far: Math.hypot(sx - zone.top.x, sy - zone.top.y) },
+      { kind: 'from' as const, zone, side: 1, far: Math.hypot(sx - zone.xl, sy - zone.sides[0]) },
+      { kind: 'to' as const, zone, side: 1, far: Math.hypot(sx - zone.xr, sy - zone.sides[1]) },
+      ...(zone.bar ? [1, -1].map(side => ({ kind: 'tilt' as const, zone, side, far: Math.hypot(sx - zone.top.x - side * zone.bar, sy - zone.top.y + side * zone.slant) })) : []),
+    ]).filter(dot => dot.far <= reach).sort((a, b) => a.far - b.far)
+    if (dots[0]) return dots[0]
+    for (const zone of zones) {
+      // A side is also held anywhere along its edge, and the top anywhere along its line.
+      const edge = (at: number, dot: number) => Math.abs(sx - at) <= reach - 5 && sy >= Math.min(2 * dot - axis, dot) - 12 && sy <= axis + 8
+      if (edge(zone.xl, zone.sides[0])) return { kind: 'from' as const, zone, side: 1 }
+      if (edge(zone.xr, zone.sides[1])) return { kind: 'to' as const, zone, side: 1 }
+      if (sx > zone.xl && sx < zone.xr && Math.abs(sy - zone.top.y) <= 12) return { kind: 'top' as const, zone, side: 1 }
+    }
+    return null
+  }
+  const pullGrip = (event: { clientX: number; clientY: number }) => {
+    const held = grip.current
+    if (!held) return
+    const [sx, sy] = spot(event), same = sameAs(held.region)
+    if (held.kind === 'top' || held.kind === 'tilt') {
+      const next: Partial<Lift> = held.kind === 'top' ? { rise: Math.max(-.95, Math.min(3, held.rise0 + (held.y0 - sy) / held.height)) }
+        // A knob moved only a few pixels leaves the bar level.
+        : { tilt: Math.abs(held.cy - sy) < 8 ? 0 : levelled(Math.max(-.9, Math.min(.9, held.side * (held.cy - sy) / held.height))) }
+      return setLifts(all => [...all.filter(lift => !same(lift)), { ...held.region, rise: 0, ...all.find(same), ...next }])
+    }
+    // A side snaps to the nearest strike on its own side of the other, or runs off the end of the chart (the outermost
+    // strikes are that end). It stops short of the other region.
+    const others = regions.filter(each => !same(each)), floor = Math.max(-Infinity, ...others.filter(each => (each.to ?? Infinity) <= (held.region.from ?? -Infinity)).map(each => each.to!))
+    const roof = Math.min(Infinity, ...others.filter(each => (each.from ?? -Infinity) >= (held.region.to ?? Infinity)).map(each => each.from!))
+    const choices: (number | null)[] = held.kind === 'from'
+      ? [...(floor === -Infinity ? [null] : []), ...edges.filter(edge => edge > floor && edge > edges[0] && edge < (held.region.to ?? Infinity))]
+      : [...edges.filter(edge => edge < roof && edge < edges[edges.length - 1] && edge > (held.region.from ?? -Infinity)), ...(roof === Infinity ? [null] : [])]
+    const at = (choice: number | null) => x(choice ?? (held.kind === 'from' ? low : high))
+    const next = choices.reduce((best, choice) => Math.abs(at(choice) - sx) < Math.abs(at(best) - sx) ? choice : best, choices[0])
+    if (!choices.length || next === held.region[held.kind]) return
+    setReceipt(null)
+    const wider = { ...held.region, [held.kind]: next }, whole = wider.from === null && wider.to === null
+    // The region's rise and lean are its own: they go where it goes, and go away when it opens out to the whole chart.
+    setLifts(all => all.flatMap(lift => !same(lift) ? [lift] : whole ? [] : [{ ...lift, from: wider.from, to: wider.to }]))
+    held.region = wider
+    // The whole chart selected is the whole curve selected: it stands on the market's own shape, ready to be drawn.
+    setRegions(all => whole ? [] : [...all.filter(each => !same(each)), wider])
+    if (whole && !mine && !lifts.some(lift => !same(lift)) && fit) onMine?.(fit)
+  }
+  // Whether a press lands on the curve itself: one of its dots, or close to its line. That is where it is shaped from.
+  const onCurve = (event: { clientX: number; clientY: number }) => {
+    // With a region picked the curve is the region's to move: its own dots are put away, and Reset brings them back.
+    if (ranging) return false
+    if (anchorNear(event)) return true
+    const [sx, sy] = spot(event), price = low + (sx - plotLeft) / plotWidth * span
+    const bucket = held_?.find(each => each.upper >= price)
+    return !!bucket && Math.abs(sy - y(Math.min(bucket.density, peak))) <= 14
+  }
   return <div className="chart-layout" data-side={onMine ? 'true' : undefined} data-open={open ? 'true' : undefined} data-hidden={hidden ? 'true' : undefined}>
     <div className="chart-main">
     {lead && <div className="chart-lead">{lead}</div>}
@@ -380,9 +520,22 @@ function Chart({ note, hidden, depth, lead, past, trail, candles, ranges, shares
         onPointerDown={event => {
           // On candles a press or a drag moves through time: the hour under the pointer is the one on show.
           if (sticks) { if (event.button === 0) { event.currentTarget.setPointerCapture(event.pointerId); pick(event) } return }
+          // While a handle's end is held, another press does nothing.
+          if (handling.current) return
+          // A second finger is a pinch on the curve, whatever the first one had started.
           if (event.pointerType === 'touch') {
             fingers.current.set(event.pointerId, { x: event.clientX, y: event.clientY })
-            if (fingers.current.size === 2 && shape) { release(); pinch.current = { apart: apart(), from: shape, upright: upright() }; setShaping(true); onShaping(true); return }
+            if (fingers.current.size === 2 && shape) { pressedAt.current = null; setSweep(null); grip.current = null; setGripping(false); release(); pinch.current = { apart: apart(), from: shape, upright: upright() }; setShaping(true); onShaping(true); return }
+          }
+          const hold = canPick && event.button === 0 ? gripAt(event) : null
+          if (hold) { event.currentTarget.setPointerCapture(event.pointerId); const region = hold.zone?.region ?? { from: null, to: null }, rise0 = lifts.find(sameAs(region))?.rise ?? 0
+            // The top's dot follows the pointer: its height above the axis is what the rise is measured against.
+            grip.current = { kind: hold.kind, region, side: hold.side, cy: hold.zone?.top.y ?? 0, y0: spot(event)[1], rise0, height: Math.max(axis - (hold.zone?.top.y ?? axis), 12) / (1 + rise0) }; setGripping(true); return }
+          if (canPick && now && event.button === 0 && !onCurve(event)) {
+            event.currentTarget.setPointerCapture(event.pointerId)
+            pressedAt.current = priceAt(event)
+            setSweep(regionOf(edges, now, pressedAt.current, pressedAt.current))
+            return
           }
           if (!shape || event.button !== 0) return
           const touch = event.pointerType === 'touch'
@@ -402,12 +555,14 @@ function Chart({ note, hidden, depth, lead, past, trail, candles, ranges, shares
         onPointerLeave={() => { setProbe(null); setOver(null); setHoveredAnchor(null) }}
         onPointerMove={event => {
           if (sticks) { if (event.currentTarget.hasPointerCapture(event.pointerId)) pick(event); if (event.pointerType !== 'touch') setOver(slotAt(event)); return }
+          if (fingers.current.has(event.pointerId)) fingers.current.set(event.pointerId, { x: event.clientX, y: event.clientY })
+          if (grip.current) return pullGrip(event)
+          if (pressedAt.current !== null && now) setSweep(regionOf(edges, now, pressedAt.current, priceAt(event)))
           if (event.pointerType !== 'touch') {
             const bounds = event.currentTarget.getBoundingClientRect()
             setProbe(clamp(low + ((event.clientX - bounds.left) / bounds.width * width - plotLeft) / plotWidth * span))
             if (!drag.current?.moved && !handling.current) setHoveredAnchor(anchorNear(event) ?? null)
           }
-          if (fingers.current.has(event.pointerId)) fingers.current.set(event.pointerId, { x: event.clientX, y: event.clientY })
           if (pinch.current) {
             // Fingers side by side squeeze the width; one above the other stretch the middle taller or press it flat.
             const by = apart() / pinch.current.apart
@@ -458,7 +613,15 @@ function Chart({ note, hidden, depth, lead, past, trail, candles, ranges, shares
           if (event.shiftKey) { editMine(sharpen(start.from, Math.exp((start.y - event.clientY) / 140))); return }
           move(start.from, Math.max(.05, 1 + moved / start.median), Math.exp(Math.max(-2, Math.min(2, (event.clientY - start.y) / 140))))
         }}
-        onPointerUp={event => { tap(); lift(event) }} onPointerCancel={lift} onLostPointerCapture={lift}
+        onPointerUp={event => {
+          if (grip.current) { grip.current = null; setGripping(false); fingers.current.delete(event.pointerId); return }
+          if (pressedAt.current !== null) { fingers.current.delete(event.pointerId); return endPick(event, true) }
+          // A press on the curve's line that never became a drag is a click like any other: it picks that price.
+          const start = drag.current
+          const next = canPick && start && !start.moved && !start.on && now ? regionOf(edges, now, start.at, start.at) : null
+          if (next) pickRegion(next)
+          tap(); lift(event)
+        }} onPointerCancel={event => { grip.current = null; setGripping(false); fingers.current.delete(event.pointerId); return pressedAt.current !== null ? endPick(event, false) : lift(event) }} onLostPointerCapture={event => { grip.current = null; setGripping(false); fingers.current.delete(event.pointerId); return pressedAt.current !== null ? endPick(event, false) : lift(event) }}
         onKeyDown={event => {
           if (event.key === 'Escape' && picked) { setPicked(null); event.preventDefault(); return }
           // Metalog's keys while a shape is drawn: arrows move it, Shift or up and down change its spread.
@@ -472,6 +635,8 @@ function Chart({ note, hidden, depth, lead, past, trail, candles, ranges, shares
         <desc id={descriptionId}>Bars show the chance of each price range divided by its width; the line is a smooth curve through them. The dashed bars at either end are the tails beyond the listed strikes.{shape ? ' Drag to draw your own shape: sideways to move it, up to make it taller and narrower, down to make it flatter and wider. The dots mark where it is held: tap a tail or the peak for a handle, then pull the handle longer or shorter, or turn it. Drag a dot on either shoulder up or outward to fill the shoulders and thin the far tails, down or inward for the reverse. Drag one of its tails sideways to pull that tail alone, or lift it to draw the centre toward that side. Pinch with one finger above the other, or hold Shift and drag up or down, to sharpen or flatten the middle. Pinch to narrow it or spread to widen it. The left and right arrows move it; up and down do the same as dragging.' : ''}</desc>
         <defs><pattern id={dots} width="7" height="7" patternUnits="userSpaceOnUse">
           <circle cx="2" cy="2" r="1.7" className="dot-a" /><circle cx="5.5" cy="5" r="1.5" className="dot-b" /><circle cx="5" cy="1.5" r=".9" className="dot-c" />
+        </pattern><pattern id={`${dots}costly`} width="7" height="7" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+          <rect width="7" height="7" className="costly-wash" /><line x1="0" y1="0" x2="0" y2="7" className="costly-line" />
         </pattern></defs>
         {!sticks && <>
         {bars.map(bar => {
@@ -494,14 +659,36 @@ function Chart({ note, hidden, depth, lead, past, trail, candles, ranges, shares
         })()}
         {trails.map(old => <path key={old.age} className="chart-trail" pointerEvents="none" strokeOpacity={trailOpacity(old.age)} d={steps(old.line)} />)}
         {line && <path className="chart-crowd-curve" pointerEvents="none" d={steps(line)} />}
-        {own && <path className="chart-mine-curve" pointerEvents="none" d={steps(own.line)} />}
-        {anchors && (['left', 'leftShoulder', 'body', 'rightShoulder', 'right'] as const).map(name => <circle key={name} className="chart-anchor" pointerEvents="none" cx={anchors[name].x} cy={anchors[name].y} r={hoveredAnchor === name ? 6.5 : 5}
+        {/* Columns a bet would pay dearly to enter are hatched over: the heavier the hatching, the more it gives up on the way in. */}
+        {costly.map(column => <rect key={column.from ?? 'low'} fill={`url(#${dots}costly)`} pointerEvents="none" x={x(Math.max(low, column.from ?? low))} y={plotTop} width={Math.max(0, x(Math.min(high, column.to ?? high)) - x(Math.max(low, column.from ?? low)))} height={axis - plotTop} opacity={Math.min(.75, (column.lost - .1) * 2.5)} />)}
+        {/* A drawn curve is a bet on the whole of it: everything under it is selected, the way a picked region is. */}
+        {own && !zones.length && mineLine && <path className="chart-pick-area" pointerEvents="none" d={`${steps(mineLine)} L${plotLeft + plotWidth},${axis} L${plotLeft},${axis} Z`} />}
+        {own && !zones.length && mineLine && <path className="chart-mine-curve" pointerEvents="none" d={steps(mineLine)} />}
+        {zones.length > 0 && <g className="chart-pick" pointerEvents="none">
+          {zones.map(zone => <path key={zone.xl} className="chart-pick-area" d={zone.area} />)}
+          <path className="chart-mine-curve" d={whole} />
+          {!sweep && zones.map(zone => <g key={zone.xl}>
+            <circle className="chart-anchor" cx={zone.xl} cy={zone.sides[0]} r="5" />
+            <circle className="chart-anchor" cx={zone.xr} cy={zone.sides[1]} r="5" />
+            {zone.bar > 0 && <g className="chart-handle">
+              <line x1={zone.top.x - zone.bar} y1={zone.top.y + zone.slant} x2={zone.top.x + zone.bar} y2={zone.top.y - zone.slant} />
+              <circle className="chart-knob" cx={zone.top.x - zone.bar} cy={zone.top.y + zone.slant} r="5" />
+              <circle className="chart-knob" cx={zone.top.x + zone.bar} cy={zone.top.y - zone.slant} r="5" />
+            </g>}
+            <circle className="chart-anchor" cx={zone.top.x} cy={zone.top.y} r="6" data-hot="true" />
+          </g>)}
+        </g>}
+        {own && !zones.length && canPick && <g pointerEvents="none">
+          <circle className="chart-anchor" cx={x(low)} cy={ends[0]} r="5" />
+          <circle className="chart-anchor" cx={x(high)} cy={ends[1]} r="5" />
+        </g>}
+        {anchors && !ranging && (['left', 'leftShoulder', 'body', 'rightShoulder', 'right'] as const).map(name => <circle key={name} className="chart-anchor" pointerEvents="none" cx={anchors[name].x} cy={anchors[name].y} r={hoveredAnchor === name ? 6.5 : 5}
           data-picked={picked?.anchor === name ? 'true' : undefined} data-hot={hoveredAnchor === name ? 'true' : undefined} />)}
-        {handle && <g className="chart-handle">
+        {handle && !ranging && <g className="chart-handle">
           <line x1={handle.ends[0][0]} y1={handle.ends[0][1]} x2={handle.ends[1][0]} y2={handle.ends[1][1]} pointerEvents="none" />
           {handle.ends.map(([cx, cy], index) => <g key={index} data-inner={index} onPointerDown={grabKnob}
-            onPointerMove={event => { event.stopPropagation(); pull(event) }}
-            onPointerUp={dropKnob} onPointerCancel={dropKnob}>
+            onPointerMove={event => { event.stopPropagation(); if (event.pointerId === handling.current?.id) pull(event) }}
+            onPointerUp={dropKnob} onPointerCancel={dropKnob} onLostPointerCapture={event => { if (event.pointerId === handling.current?.id) handling.current = null }}>
             {/* A wide, unseen target around the small knob, for a finger. */}
             <circle className="chart-knob-reach" cx={cx} cy={cy} r="20" />
             <circle className="chart-knob" cx={cx} cy={cy} r="6" pointerEvents="none" />
@@ -544,8 +731,9 @@ function Chart({ note, hidden, depth, lead, past, trail, candles, ranges, shares
       {trails.length > 0 && <span className="distribution-trail">Market earlier</span>}
       {bars.some(bar => bar.tail) && <span className="distribution-tail">Past the last strike</span>}
       {bands.length > 0 && <span className="distribution-band">Bid to ask</span>}
+      {costly.length > 0 && <span className="distribution-costly">Costly to enter</span>}
       {trade?.after && <span className="distribution-after">Market with your orders</span>}
-      {own && <span className="distribution-mine">You</span>}
+      {(own || zones.length > 0) && <span className="distribution-mine">You</span>}
       {open && wins && wins.length > 0 && <span className="distribution-even">Break-even</span>}
       {/* A tail with no curve to shape it has no bar, so its share is stated here instead of dropped. */}
       {ranges.filter(range => (range.lower === null || range.upper === null) && !bars.some(bar => bar.range === range))
@@ -555,14 +743,16 @@ function Chart({ note, hidden, depth, lead, past, trail, candles, ranges, shares
     </div>
     </div>
     {/* The column stays when a live read leaves the market without a curve: a vanished panel explains nothing. */}
-    {onMine && <div className="chart-side">
+    {/* Stacked, the trade sits below the chart and out of sight: this rides the bottom of the screen until it is reached. */}
+    {onMine && open && shown && !hidden && <a className="trade-jump" href="#trade">{'legs' in shown ? `${shown.legs.length} ${shown.legs.length === 1 ? 'order' : 'orders'} ready` : 'No trade yet'} ↓</a>}
+    {onMine && <div className="chart-side" id="trade">
       <h2>{changing ? 'Change your position' : 'What do you think?'}</h2>
-      <p className="hint">{past ?? (shape ? <><span className="touch-only">Hold and draw</span><span className="mouse-only">Draw</span> your curve on the chart</> : 'These prices are too uneven to draw a shape on.')}
-        {canReset && <button type="button" className="distribution-reset" onClick={() => { editMine(null); if (baseAmount) setAmount(baseAmount) }}>Reset</button>}
-        {own && !past && sharePath && <button type="button" className="distribution-reset" onClick={shareCurve}>{copied ? 'Link copied' : 'Share'}</button>}</p>
+      <p className="hint">{past ?? (shape ? <>{ranging && said && Math.abs(said.mine - said.market) < .003 ? 'Drag a top up or down, a side to resize' : ranging && said ? `You say ${Math.round(said.mine * 100)}% it ends here. The market says ${Math.round(said.market * 100)}%.` : <><span className="touch-only">Hold and draw the curve or tap</span><span className="mouse-only">Drag the curve or click</span> within it.</>}</> : 'These prices are too uneven to draw a shape on.')}
+        {canReset && <button type="button" className="distribution-reset" onClick={() => { editMine(null); setRegions([]); setLifts([]); if (baseAmount) setAmount(baseAmount) }}>Reset</button>}
+        {mine && !ranging && !lifts.length && !past && sharePath && <button type="button" className="distribution-reset" onClick={shareCurve}>{copied ? 'Link copied' : 'Share'}</button>}</p>
       {/* The trade form waits for a drawn shape, or a position already held. */}
       {!open && receipt && <p className="trade-live" role="status">{receipt}</p>}
-      {shape && open && <Trade probe={probe} onProbe={setProbe} chance={chance} expected={expected} changing={changing} snapshot={changing ? Object.fromEntries(holdings!.map(leg => [leg.option.name, leg.amount])) : undefined} closeLegs={changing ? holdings!.map(leg => ({ instrument: leg.option.name, side: leg.amount > 0 ? 'sell' as const : 'buy' as const, amount: Math.abs(leg.amount), price: leg.option.mark })) : undefined} subaccountId={subaccountId} onTraded={onTraded} prepared={shown} live={live} onRequote={() => setAsked(asked + 1)} amount={amount} onAmount={editAmount} mode={mode} onMode={editMode} engaged={engaged} onEngaged={setEngaged} intentKey={intentKey} balance={balance} restingCount={restingCount} receipt={receipt} onReceipt={setReceipt} settleDate={settleDate}
+      {(shape || ranging) && open && <Trade probe={probe} onProbe={setProbe} chance={chance} expected={expected} changing={changing} snapshot={changing ? Object.fromEntries(holdings!.map(leg => [leg.option.name, leg.amount])) : undefined} closeLegs={changing ? holdings!.map(leg => ({ instrument: leg.option.name, side: leg.amount > 0 ? 'sell' as const : 'buy' as const, amount: Math.abs(leg.amount), price: leg.option.mark })) : undefined} subaccountId={subaccountId} onTraded={onTraded} prepared={shown} live={live} onRequote={() => setAsked(asked + 1)} amount={amount} onAmount={editAmount} mode={mode} onMode={editMode} engaged={engaged} onEngaged={setEngaged} intentKey={intentKey} balance={balance} restingCount={restingCount} receipt={receipt} onReceipt={setReceipt} settleDate={settleDate}
       tick={specs?.tick ?? .01} x={x} width={width} left={LEFT} right={RIGHT} low={low} high={high} now={now} />}
     </div>}
     {/* After the side panel in the page's order, so a narrow screen shows the panel before the rest; wide, it sits under the chart. */}

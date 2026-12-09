@@ -232,6 +232,78 @@ export function densityLine(curve: PriceCurve, low: number, high: number): { low
   })
 }
 
+/** A stretch of the price axis whose chances were raised (`rise` above 0) or lowered, as a share of what they were. */
+export type Lift = { from: number | null; to: number | null; rise: number; /** How much more its upper edge is raised than its middle, and its lower edge less. */ tilt?: number }
+/** How much a region is raised when it is first picked, so the bet on it shows on the curve. */
+export const NUDGE = .25
+
+/** A lean smaller than this reads as level: a bar barely turned is not a different bet. */
+const LEVEL = .1
+export const levelled = (tilt = 0) => Math.abs(tilt) < LEVEL ? 0 : tilt
+
+/**
+ * How far a raised and leant stretch moves the curve at a price inside it, as a share of its height there: its rise,
+ * and more the nearer the edge it leans to (a lean only adds, so leaning never takes the stretch below its rise). An open end runs to `low` or `high`. The drawn line and
+ * the orders both read this.
+ */
+export function movedAt(lift: { from: number | null; to: number | null; rise?: number; tilt?: number }, price: number, low: number, high: number): number {
+  const from = lift.from ?? low, to = lift.to ?? high
+  // Never quite to nothing: a stretch lowered all the way still stands a little, on the chart and in the orders.
+  const tilt = levelled(lift.tilt), across = to > from ? Math.max(-1, Math.min(1, (2 * price - from - to) / (to - from))) : 0
+  return Math.max(-.98, (lift.rise ?? 0) + Math.abs(tilt) * (1 + Math.sign(tilt) * across))
+}
+
+/**
+ * A line with stretches of it raised or lowered: inside a stretch it stands taller or shorter by `movedAt`, stepping
+ * at the stretch's edges; outside every stretch the line is left exactly where it was.
+ */
+function lifted(line: readonly { lower: number; upper: number; density: number }[], lifts: readonly Lift[], low: number, high: number) {
+  return line.map(bucket => {
+    const price = (bucket.lower + bucket.upper) / 2
+    const change = lifts.reduce((sum, lift) => price >= (lift.from ?? low) && price <= (lift.to ?? high) ? sum + movedAt(lift, price, low, high) : sum, 0)
+    return { ...bucket, density: bucket.density * Math.max(.02, 1 + change) }
+  })
+}
+
+/** A curve's line between two prices with the person's raised and lowered stretches on it, as it is drawn. */
+export const liftedLine = (base: PriceCurve, lifts: readonly Lift[], low: number, high: number) => lifted(densityLine(base, low, high), lifts, low, high)
+
+/**
+ * A curve with stretches raised or lowered, as a curve: between `low` and `high` it follows the lifted line scaled to hold the
+ * same chance there as before, and beyond them it is the curve it was.
+ */
+export function liftedCurve(base: PriceCurve, lifts: readonly Lift[], low: number, high: number): PriceCurve {
+  const line = lifted(densityLine(base, low, high), lifts, low, high), count = line.length
+  const below = base.cdf(low), inside = base.cdf(high) - below
+  const total = line.reduce((sum, bucket) => sum + bucket.density * (bucket.upper - bucket.lower), 0)
+  if (!(total > 0) || !(inside > 0)) return base
+  // The share of the inside chance that lies below each bucket's lower edge, and below the last one's upper edge.
+  const reached = [0]
+  for (const bucket of line) reached.push(reached[reached.length - 1] + bucket.density * (bucket.upper - bucket.lower) / total)
+  return {
+    cdf: price => {
+      if (price <= low || price >= high) return base.cdf(price)
+      const at = (price - low) / (high - low) * count, index = Math.min(count - 1, Math.floor(at))
+      return below + inside * (reached[index] + (reached[index + 1] - reached[index]) * (at - index))
+    },
+    quantile: p => {
+      if (p <= below || p >= below + inside) return base.quantile(p)
+      const share = (p - below) / inside
+      let index = 0
+      while (index < count - 1 && reached[index + 1] < share) index++
+      const part = reached[index + 1] - reached[index]
+      return low + (high - low) * (index + (part > 0 ? (share - reached[index]) / part : 0)) / count
+    },
+  }
+}
+
+/** The share of a curve's chances that lies between two prices; an open end reaches to the end of the line. */
+export function shareWithin(line: readonly { lower: number; upper: number; density: number }[], from: number | null, to: number | null): number {
+  const total = line.reduce((sum, bucket) => sum + bucket.density * (bucket.upper - bucket.lower), 0)
+  const inside = line.reduce((sum, bucket) => sum + bucket.density * Math.max(0, Math.min(to ?? Infinity, bucket.upper) - Math.max(from ?? -Infinity, bucket.lower)), 0)
+  return total > 0 ? inside / total : 0
+}
+
 /** What a chart of these shares draws: the price span, a bar per range, the fitted curve, and the tallest of them. */
 export function plotOf(ranges: readonly RangeBin[], shares: readonly number[], frame?: { low: number; high: number }) {
   const edges = rangeEdges(ranges), first = edges[0], last = edges[edges.length - 1]

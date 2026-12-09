@@ -2,11 +2,11 @@ import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { candleOf, drawable, snapAt, snapOf, thin, trailOf } from '@/domain/history'
 import { describe, expect, it, vi } from 'vitest'
 import { cached } from '@/lib/derive'
-import { worstAtExpiry, change, costNow, expectedPnl, expectedPayoff, partOf, decompose, holding, prepare, worthTaking, sharesFromHeld, SLIPPAGE, targetAtStrikes, volAtPrice, type BookOption, type HeldLeg, type Knot, type Prepared } from '@/domain/orders'
+import { worstAtExpiry, change, costNow, expectedPnl, expectedPayoff, partOf, decompose, holding, prepare, pickTrade, entryCosts, withRegion, regionOf, worthTaking, sharesFromHeld, SLIPPAGE, targetAtStrikes, volAtPrice, type BookOption, type HeldLeg, type Knot, type Prepared } from '@/domain/orders'
 import { accountFor, ask, canTakeBook, freeMargin, take } from '@/lib/account'
 import { errorText } from '@/lib/errors'
 import { byOrderliness, impliedDistribution, normalCdf, sharesWithBids, type OptionQuote } from '@/domain/implied'
-import { chanceWithin, CURVE_TOLERANCE, curveFromShares, curveGap, decodeCurve, encodeCurve, fitShares, LOOSEST_CURVE, lean, middlePrice, movedShareAtOrAbove, peak, tilt, priceCurve, rangeEdges, rangesFromBoundaries, reshape, shareAtOrAbove, smoothShareAtOrAbove } from '@/domain/ranges'
+import { chanceWithin, CURVE_TOLERANCE, curveFromShares, curveGap, decodeCurve, encodeCurve, fitShares, liftedCurve, movedAt, type PriceCurve, LOOSEST_CURVE, lean, middlePrice, movedShareAtOrAbove, peak, tilt, priceCurve, rangeEdges, rangesFromBoundaries, reshape, shareAtOrAbove, smoothShareAtOrAbove } from '@/domain/ranges'
 import { depth, parseChain, parseExpiries } from '@/lib/derive-wire'
 
 const flat = (strikes: number[], iv: number): OptionQuote[] => strikes.map(strike => ({ strike, type: 'C', bidIv: iv - .01, askIv: iv + .01, markIv: iv }))
@@ -122,6 +122,41 @@ describe('a live Derive chain (ETH, 25 Dec 2026, read 2026-12-04)', () => {
     expect(moved.reduce((sum, share) => sum + share, 0)).toBeCloseTo(1, 12)
     expect(moved.some((share, index) => Math.abs(share - result.shares[index]) > 1e-4)).toBe(true)
     expect(sharesWithBids(chain, edges, {})).toEqual(result.shares)
+  })
+
+  it('raises a stretch of a curve without changing how much chance the whole curve holds', () => {
+    const base = priceCurve(fitShares(result.ranges, result.shares)!), low = base.quantile(.02), high = base.quantile(.98)
+    const from = base.quantile(.6), to = base.quantile(.75)
+    const up = liftedCurve(base, [{ from, to, rise: .5 }], low, high)
+    const within = (curve: PriceCurve, from: number, to: number) => curve.cdf(to) - curve.cdf(from)
+    // The stretch stands half as tall again against the far end of the curve, the whole span holds what it did, and
+    // the curve is the old one beyond it.
+    const far = base.quantile(.1), rest = (curve: PriceCurve) => within(curve, low, far)
+    const core = (curve: PriceCurve) => within(curve, from + (to - from) * .45, from + (to - from) * .55)
+    expect((core(up) / rest(up)) / (core(base) / rest(base))).toBeCloseTo(1.5, 1)
+    expect(within(up, from, to)).toBeGreaterThan(within(base, from, to) * 1.2)
+    // Nothing outside the stretch is raised with it.
+    const beside = (curve: PriceCurve) => within(curve, from - (to - from) * .3, from - (to - from) * .05)
+    expect(beside(up) / rest(up)).toBeCloseTo(beside(base) / rest(base), 3)
+    expect(within(up, low, high)).toBeCloseTo(within(base, low, high), 6)
+    expect(up.cdf(low * .9)).toBe(base.cdf(low * .9))
+    // Its quantiles undo its chances, and with nothing lifted it is the curve it was.
+    for (const p of [.2, .5, .8]) expect(up.cdf(up.quantile(p))).toBeCloseTo(p, 3)
+    expect(liftedCurve(base, [], low, high).cdf(from)).toBeCloseTo(base.cdf(from), 3)
+  })
+
+  it('raises two stretches of a curve and both hold more than they did', () => {
+    const base = priceCurve(fitShares(result.ranges, result.shares)!), low = base.quantile(.02), high = base.quantile(.98)
+    const down = base.quantile(.15), up = base.quantile(.85)
+    const both = liftedCurve(base, [{ from: null, to: down, rise: .25 }, { from: up, to: null, rise: .25 }], low, high)
+    expect(both.cdf(down) - both.cdf(low)).toBeGreaterThan((base.cdf(down) - base.cdf(low)) * 1.05)
+    expect(both.cdf(high) - both.cdf(up)).toBeGreaterThan((base.cdf(high) - base.cdf(up)) * 1.05)
+    expect(both.cdf(high) - both.cdf(low)).toBeCloseTo(base.cdf(high) - base.cdf(low), 6)
+    // A tilt moves chance from one side of a stretch to the other and leaves the whole alone.
+    const mid = base.quantile(.5), leant = liftedCurve(base, [{ from: down, to: up, rise: 0, tilt: .5 }], low, high)
+    expect(leant.cdf(up) - leant.cdf(mid)).toBeGreaterThan(base.cdf(up) - base.cdf(mid))
+    expect(leant.cdf(mid) - leant.cdf(down)).toBeLessThan(base.cdf(mid) - base.cdf(down))
+    expect(leant.cdf(high) - leant.cdf(low)).toBeCloseTo(base.cdf(high) - base.cdf(low), 6)
   })
 
   it('keeps a moved and stretched curve a distribution', () => {
@@ -375,7 +410,7 @@ describe('prepared orders', () => {
   it('refuses orders that lose wherever the price ends', () => {
     // Asks far above bids: buying one call and selling the next costs more than the 100 between their strikes.
     const wide = book.map(option => ({ ...option, ask: option.mark * 3, bid: option.mark * .2 }))
-    expect(prepare({ knots: [{ strike: 1000, value: 0 }, { strike: 1100, value: 1 }], book: wide, specs, spot: 1000, amount: 500, mode: 'take' })).toEqual({ refused: 'unpriced' })
+    expect(prepare({ knots: [{ strike: 1000, value: 0 }, { strike: 1100, value: 1 }], book: wide, specs, spot: 1000, amount: 500, mode: 'take' })).toEqual({ refused: 'fruitless' })
   })
 
   it('finds a break-even far past the last strike', () => {
@@ -547,6 +582,125 @@ describe('account and errors', () => {
     expect('refused' in mild && mild.refused).toBe('losing')
     if ('refused' in mild && mild.refused === 'losing' && mild.more) expect(expectedPnl((run(reshape(fit, 1.03, 1), mild.more).prepared as Prepared).pnl, priceCurve(reshape(fit, 1.03, 1)))).toBeGreaterThan(0)
     expect('legs' in offer(reshape(fit, 1.1, 1), 100)).toBe(true)
+  })
+
+  it('turns a click into the region one option covers, a drag into a range, and either into a bet for or against it', () => {
+    const strikes = [1000, 1200, 1400, 1600, 1800]
+    // A click runs from its column out to the end of the chart away from the price now: what one option covers.
+    expect(regionOf(strikes, 1500, 1650, 1650)).toEqual({ from: 1600, to: null })
+    expect(regionOf(strikes, 1500, 1250, 1250)).toEqual({ from: null, to: 1400 })
+    expect(regionOf(strikes, 1500, 1450, 1450)).toEqual({ from: null, to: 1600 })
+    expect(regionOf(strikes, 1500, 1550, 1550)).toEqual({ from: 1400, to: null })
+    expect(regionOf(strikes, 1500, 900, 900)).toEqual({ from: null, to: 1000 })
+    // A drag covers its columns whichever way it ran.
+    expect(regionOf(strikes, 1500, 1250, 1550)).toEqual({ from: 1200, to: 1600 })
+    expect(regionOf(strikes, 1500, 1550, 1250)).toEqual({ from: 1200, to: 1600 })
+    // A range that reaches an outermost strike is open there: nothing is listed past it to close it with.
+    expect(regionOf(strikes, 1500, 1250, 1650)).toEqual({ from: 1200, to: null })
+    expect(regionOf(strikes, 1500, 1050, 1250)).toEqual({ from: null, to: 1400 })
+    expect(regionOf(strikes, 1500, 1050, 1650)).toBeNull()
+    expect(regionOf(strikes, 1500, 900, 1250)).toEqual({ from: null, to: 1400 })
+    expect(regionOf(strikes, 1500, 900, 1900)).toBeNull()
+
+    const tickers = JSON.parse(readFileSync(new URL('./fixtures/eth-20261225-tickers.json', import.meta.url), 'utf8')).result.tickers
+    const chain = parseChain(tickers, Date.UTC(2026, 11, 25, 8) / 1000), listed = rangeEdges(impliedDistribution(chain).ranges)
+    const specs = { tick: .1, step: .01, minimum: .1, baseFee: .5, takerRate: .0003, makerRate: .0001, feeCap: .125 }
+    type Picked = { from: number | null; to: number | null; rise?: number; tilt?: number }
+    const pick = (region: Picked | Picked[], mode: 'take' | 'rest' = 'take', against = false) => pickTrade({ regions: [region].flat(), against, strikes: listed, book: chain.quotes, specs, spot: chain.spot, amount: 100, mode })
+    const up = listed.find(strike => strike > chain.spot)!, down = [...listed].reverse().find(strike => strike < chain.spot)!
+    // Open at one end: one bought option, never costing more than the amount, with profit that keeps rising for a call.
+    const call = pick({ from: up, to: null }) as Prepared
+    expect(call.legs.map(leg => [leg.side, leg.option.type, leg.option.strike])).toEqual([['buy', 'C', up]])
+    expect(call.cost).toBeLessThanOrEqual(100)
+    expect(call.maxLoss).toBeCloseTo(call.cost, 6)
+    expect(call.maxProfit).toBe(Infinity)
+    expect(call.regions.at(-1)!.to).toBeNull()
+    const put = pick({ from: null, to: down }) as Prepared
+    expect(put.legs.map(leg => [leg.side, leg.option.type, leg.option.strike])).toEqual([['buy', 'P', down]])
+    expect(put.regions[0].from).toBeNull()
+    // Resting waits at a price under the ask.
+    const resting = pick({ from: up, to: null }, 'rest') as Prepared
+    expect(resting.legs[0].price).toBeLessThan(call.legs[0].price)
+    // A range pays most inside it and loses at both far ends.
+    const wide = { from: listed[listed.indexOf(down) - 1], to: listed[listed.indexOf(up) + 1] }
+    const range = pick(wide) as Prepared
+    expect(range.legs.length).toBeGreaterThan(1)
+    expect(range.pnl(chain.spot)).toBeGreaterThan(0)
+    expect(range.pnl(listed[0])).toBeLessThan(0)
+    expect(range.pnl(listed.at(-1)!)).toBeLessThan(0)
+    expect(range.maxLoss).toBeLessThanOrEqual(100 + 1e-6)
+    // One option is a region that runs to an end of the chart. A column stops on both sides, so it is a range like any other.
+    const column = pick({ from: up, to: listed[listed.indexOf(up) + 1] }) as Prepared
+    expect(column.legs.length).toBeGreaterThan(1)
+    expect(column.pnl(listed.at(-1)!)).toBeLessThan(0)
+    // Every column says what a click there gives up on the way in: more far from the price than near it, never more than all.
+    const costs = entryCosts({ strikes: listed, book: chain.quotes, specs, spot: chain.spot, amount: 100, mode: 'take' })
+    // One entry a column, and the column holding the price now split there, since a click either side of it picks a different option.
+    expect(costs).toHaveLength(listed.length + 2)
+    expect(costs.some(column => column.to === chain.spot) && costs.some(column => column.from === chain.spot)).toBe(true)
+    const near = costs.find(column => column.from === up)!, far = costs.at(-1)!
+    expect(near.lost).toBeGreaterThan(0)
+    expect(near.lost).toBeLessThan(far.lost)
+    expect(Math.max(...costs.map(column => column.lost))).toBeLessThanOrEqual(1)
+    // Both ends picked: one option each, the amount split between them, winning on a big move either way.
+    const tails = pick([{ from: null, to: down }, { from: up, to: null }]) as Prepared
+    expect(tails.legs.map(leg => [leg.side, leg.option.type, leg.option.strike])).toEqual([['buy', 'P', down], ['buy', 'C', up]])
+    expect(tails.cost).toBeLessThanOrEqual(100)
+    expect(tails.pnl(chain.spot)).toBeLessThan(0)
+    expect(tails.pnl(listed[0])).toBeGreaterThan(0)
+    // A level rise changes nothing about a range's orders: only where it is raised more than elsewhere does.
+    expect((pick({ ...wide, rise: .25 }) as Prepared).legs).toEqual(range.legs)
+    // The amount follows how far each region was raised: three times the rise takes three times the amount.
+    const uneven = pick([{ from: null, to: down, rise: .1 }, { from: up, to: null, rise: .3 }]) as Prepared
+    const spent = (leg: Prepared['legs'][number]) => leg.amount * leg.price
+    expect(spent(uneven.legs[1]) / spent(uneven.legs[0])).toBeGreaterThan(2)
+    expect(spent(tails.legs[1]) / spent(tails.legs[0])).toBeLessThan(1.5)
+    // A region leant toward its far end pays more the further the price goes; leant toward its near end, it pays
+    // soonest and stops growing. Either is a different set of orders from the level one.
+    const farther = pick({ from: up, to: null, rise: .25, tilt: .5 }) as Prepared, nearer = pick({ from: up, to: null, rise: .25, tilt: -.5 }) as Prepared
+    const top = listed.at(-1)!, next = listed[listed.indexOf(up) + 1]
+    expect(farther.pnl(top)).toBeGreaterThan(farther.pnl(next))
+    expect(nearer.maxProfit).toBeLessThan(Infinity)
+    expect(nearer.pnl(next)).toBeGreaterThan(farther.pnl(next))
+    expect(nearer.legs.map(leg => leg.option.name)).not.toEqual(call.legs.map(leg => leg.option.name))
+    // A bar barely turned is still the level bet, not a different one.
+    expect((pick({ from: up, to: null, rise: .25, tilt: 1e-8 }) as Prepared).legs).toEqual((pick({ from: up, to: null, rise: .25 }) as Prepared).legs)
+    // A lean only adds, toward the end it points to: the other end stays at the rise, and nothing falls below the floor the chart draws.
+    const leant = { from: 1200, to: 1600, rise: -.95, tilt: .9 }
+    expect(movedAt(leant, 1200, 1000, 1800)).toBeCloseTo(-.95, 9)
+    expect(movedAt(leant, 1600, 1000, 1800)).toBeCloseTo(.85, 9)
+    expect(movedAt({ ...leant, rise: -2 }, 1200, 1000, 1800)).toBe(-.98)
+    expect(pickTrade({ regions: [{ from: up, to: null, rise: .25, tilt: .5 }], strikes: listed, book: chain.quotes, specs, spot: chain.spot, amount: Number.MAX_VALUE, mode: 'rest' })).toHaveProperty('refused')
+    // Resting only buys: betting against both tails needs a sale, and buying one tail's option instead would be the opposite bet.
+    const lower = listed[listed.indexOf(down) - 1], upper = listed[listed.indexOf(up) + 1]
+    expect(pick([{ from: null, to: lower, rise: -.95, tilt: -.1 }, { from: upper, to: null, rise: -.95 }], 'rest', true)).toEqual({ refused: 'needs-selling' })
+    // The same when resting could only buy one of two regions bet on: the other would lose everything.
+    expect(pick([{ from: null, to: lower, rise: .25 }, { from: listed[listed.indexOf(upper) + 1], to: listed[listed.indexOf(upper) + 3], rise: .25 }], 'rest')).toEqual({ refused: 'needs-selling' })
+    // And when taking with too little for every leg: a bet on two regions never comes back as one that loses all of it in one of them.
+    for (const amount of [10, 20, 40, 100, 400]) {
+      const built = pickTrade({ regions: [{ from: null, to: listed[1], rise: .25 }, { from: lower, to: up, rise: .25 }], strikes: listed, book: chain.quotes, specs, spot: chain.spot, amount, mode: 'take' })
+      if ('legs' in built) for (const strike of [listed[0], listed[1], lower, down, up]) expect(built.pnl(strike)).toBeGreaterThan(Math.min(...listed.map(built.pnl)) + 1e-6)
+    }
+    expect(pickTrade({ regions: [{ from: null, to: 1100, rise: .25 }, { from: 1300, to: 1400, rise: .25 }], strikes: listed, book: chain.quotes, specs, spot: chain.spot, amount: 40, mode: 'take' })).toEqual({ refused: 'small' })
+    // An amount too large to size, and an option that cannot pay back its cost, are refused.
+    expect(pickTrade({ regions: [{ from: up, to: null }], strikes: listed, book: chain.quotes, specs, spot: chain.spot, amount: Number.MAX_VALUE, mode: 'take' })).toHaveProperty('refused')
+    const dear = chain.quotes.map(option => option.strike === down && option.type === 'P' ? { ...option, ask: down } : option) as typeof chain.quotes
+    expect(pickTrade({ regions: [{ from: null, to: down }], strikes: listed, book: dear, specs, spot: chain.spot, amount: 100_000, mode: 'take' })).toEqual({ refused: 'fruitless' })
+    // A new region takes the place of any it overlaps, and the last two picked stand.
+    expect(withRegion([{ from: up, to: null }], { from: null, to: down })).toEqual([{ from: up, to: null }, { from: null, to: down }])
+    expect(withRegion([{ from: up, to: null }], { from: listed.at(-2)!, to: null })).toEqual([{ from: listed.at(-2)!, to: null }])
+    expect(withRegion([{ from: null, to: down }, { from: up, to: null }], wide)).toEqual([wide])
+    // Against a region that runs to an end is a payoff level everywhere else: it wins in full short of the strike, and
+    // loses no more than the amount past it. Against a range loses inside it.
+    const short = pick({ from: up, to: null }, 'take', true) as Prepared
+    expect(short.legs.some(leg => leg.side === 'sell')).toBe(true)
+    expect(short.pnl(down)).toBeGreaterThan(0)
+    expect(short.pnl(down)).toBeCloseTo(short.pnl(listed[0]), 6)
+    expect(short.pnl(listed.at(-1)!)).toBeLessThan(0)
+    expect(short.maxLoss).toBeLessThanOrEqual(100 + 1e-6)
+    const outside = pick(wide, 'take', true) as Prepared
+    expect(outside.pnl(chain.spot)).toBeLessThan(0)
+    expect(Math.max(outside.pnl(listed[0]), outside.pnl(listed.at(-1)!))).toBeGreaterThan(0)
   })
 
   it('lets RFQ quotes compete briefly, falls back to IOC book orders only for safe trades, and prefers cheaper books', async () => {

@@ -90,7 +90,7 @@ export async function Dates({ asset, expiries, current }: { asset: string; expir
   if (!cards.length) return null
   const now = serverNow()
   return <section className="other-dates">
-    {current && <h2 className="cover-date">How about {asset} on other dates?</h2>}
+    {current && <h2 className="cover-date"><span className="stacked-only">What will {asset} be</span><span className="beside-only">How about {asset}</span> on other dates?</h2>}
     <CoverCards shared cards={cards.map(({ expiry, tickers }) => ({ past: `${asset}-${expiry.date}`, id: expiry.date, title: `In ${until(expiry.at, now)}`, note: fullDay.format(expiry.at * 1000), href: `/?asset=${asset}&expiry=${expiry.date}`, prefix: `${asset}-${expiry.date}-`, at: expiry.at, tickers, current: expiry.date === current }))} />
   </section>
 }

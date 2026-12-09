@@ -93,7 +93,9 @@ footer { display: flex; gap: 24px; border-top: 1px solid var(--line); padding-bl
 .chart polygon:focus { outline: none; }
 .chart polygon:focus-visible { stroke: var(--ink); stroke-width: 2; }
 .chart-crowd-curve { stroke: var(--cta); stroke-width: 2.2; fill: none; }
-.chart-mine-curve { stroke: var(--blue); stroke-width: 2.8; fill: none; }
+.chart-mine-curve { stroke: var(--blue); stroke-width: 2.8; fill: none; stroke-linejoin: round; }
+/* The region of the chart picked to bet on. */
+.chart-pick-area { fill: color-mix(in srgb, var(--blue) 16%, transparent); stroke: var(--blue); stroke-width: 1.2; stroke-dasharray: 4 3; }
 /* The odds as a candle per saved hour: the hour on show is solid, the rest stand back. */
 .candle { opacity: .5; } .candle[data-over] { opacity: .78; } .candle[data-on] { opacity: 1; }
 svg.chart:has(.candle) { cursor: pointer; }
@@ -120,6 +122,8 @@ svg.chart:has(.candle) { cursor: pointer; }
 .chart[data-held] { outline: 2px solid var(--blue); outline-offset: 4px; }
 .touch-only { display: none; }
 @media (pointer: coarse) { .touch-only { display: inline; } .mouse-only { display: none; } }
+/* A finger needs a bigger dot than a pointer does. */
+@media (pointer: coarse) { .chart-anchor { r: 8px; } }
 .chart[data-editing]:active { cursor: grabbing; }
 /* How far each bar could stand inside the book's bids and asks. */
 .chart-band { fill: var(--ink); fill-opacity: .2; }
@@ -233,6 +237,10 @@ svg.chart:has(.candle) { cursor: pointer; }
 .distribution-legend { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 18px; margin-block: 6px 10px; color: var(--muted); font-size: 12px; }
 .distribution-crowd, .distribution-tail, .distribution-band, .distribution-mine, .distribution-trail { display: inline-flex; align-items: center; gap: 6px; }
 .distribution-band::before { content: ''; width: 14px; height: 10px; background: #2a234233; }
+.distribution-costly { display: inline-flex; align-items: center; gap: 6px; }
+.distribution-costly::before { content: ''; width: 14px; height: 10px; background: repeating-linear-gradient(45deg, var(--paper) 0 3px, var(--ink) 3px 4px); opacity: .7; }
+.costly-wash { fill: var(--paper); opacity: .8; }
+.costly-line { stroke: var(--ink); stroke-width: 1.6; }
 .distribution-mine::before { content: ''; width: 20px; border-top: 3px solid var(--blue); }
 .distribution-trail::before { content: ''; width: 20px; border-top: 1.4px solid color-mix(in srgb, var(--cta) 30%, transparent); }
 .distribution-after { display: inline-flex; align-items: center; gap: 6px; }
@@ -300,6 +308,18 @@ body:has(.cover) main { padding-top: 0; }
 .chart-read { margin-right: auto; color: var(--ink); font-weight: 650; font-size: 13px; font-variant-numeric: tabular-nums; }
 .other-dates { margin-block: 28px 20px; }
 .other-dates .cover-date { font-size: 18px; margin-bottom: 12px; }
+/* Stacked under the trade, the other dates are a section of their own: the same dotted line sets them apart, and
+   their heading asks the whole question. Beside the trade they sit under the chart and only finish its question. */
+.stacked-only, .trade-jump { display: none; }
+@media (max-width: 999px) {
+  .trade-jump { display: block; position: sticky; bottom: 12px; z-index: 2; width: fit-content; margin: 14px auto 0; padding: 8px 16px;
+    font-weight: 600; color: var(--surface); background: var(--blue); text-decoration: none; }
+  #trade { scroll-margin-top: 12px; }
+  .stacked-only { display: inline; } .beside-only { display: none; }
+  .chart-layout:not([data-hidden]) .other-dates { position: relative; padding-top: 28px; }
+  .chart-layout:not([data-hidden]) .other-dates::before { content: ''; position: absolute; left: 0; right: 0; top: 0; height: 7px;
+    background: radial-gradient(circle, #b9773fcc 1.3px, transparent 1.8px) 0 0 / 7px 7px; }
+}
 /* The chart above already says the price now, and the cards are narrower here. */
 /* Top right of a card: its facts, one to a line. */
 .cover-card-head i { display: block; font-style: normal; text-align: right; white-space: nowrap; line-height: 1.35; }
@@ -386,6 +406,10 @@ body:has(.cover) main { padding-top: 0; }
 @media (min-width: 700px) {
   .chart-layout:not([data-hidden]) .chart-lead { position: relative; z-index: 1; height: 0; }
   .chart-layout:not([data-hidden]) .chart-lead .time-bar { margin: 0; }
+  /* Floating over the chart's corner, the bar's rows run the chart's full width: only its controls take a press, so
+     the curve under the rest of each row can still be grabbed. */
+  .chart-layout:not([data-hidden]) .chart-lead .time-bar { pointer-events: none; }
+  .chart-layout:not([data-hidden]) .chart-lead .time-bar :is(button, input) { pointer-events: auto; }
 }
 /* Under a finger the slider is a tall strip with a big knob, and sideways drags belong to it. */
 .time-bar input { touch-action: pan-y; }

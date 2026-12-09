@@ -1,5 +1,5 @@
 import { normalCdf, type OptionQuote } from './implied'
-import { rangeEdges, type PriceCurve, type RangeBin } from './ranges'
+import { levelled, movedAt, rangeEdges, type PriceCurve, type RangeBin } from './ranges'
 
 /** One listed option as the book shows it now. Prices are USD per contract; 0 means that side is empty. */
 export type BookOption = OptionQuote & { name: string; bid: number; ask: number; bidSize: number; askSize: number; mark: number }
@@ -78,7 +78,7 @@ export function costNow(legs: readonly Leg[], book: readonly BookOption[], specs
   return premium + fees + oursOn(premium)
 }
 
-export type Refusal = { refused: 'small' | 'unpriced' | 'agrees' | 'needs-selling' } | { refused: 'losing'; /** A larger amount at which the same shape wins, when one of those tried does. */ more?: number }
+export type Refusal = { refused: 'small' | 'unpriced' | 'fruitless' | 'narrow' | 'agrees' | 'needs-selling' } | { refused: 'losing'; /** A larger amount at which the same shape wins, when one of those tried does. */ more?: number }
 
 // ponytail: a range the market prices at nothing still costs something; a tenth of a point stands in for it.
 const FLOOR = 0.001
@@ -338,10 +338,116 @@ export function prepare({ knots, book, specs, spot, amount, mode, limit }: {
     // The worst case of the orders as rounded, not their cost alone, is held to the amount.
     if (end.maxLoss > amount + 1e-9) { budget *= .99; continue }
     // Orders that lose wherever the price ends (the spread between bids and asks ate the payoff) are not offered.
-    if (!(end.maxProfit > 0)) return { refused: 'unpriced' }
+    if (!(end.maxProfit > 0)) return { refused: 'fruitless' }
     return { legs, premium, fees, ours, cost, ...end }
   }
   return { refused: 'unpriced' }
+}
+
+/** A stretch of the price axis picked to bet on, between two strikes; null is an open end. */
+export type Region = { from: number | null; to: number | null }
+
+/**
+ * The region a press on the chart picks, snapped to the listed strikes. `a` and `b` are the prices where the press began
+ * and ended. A click, or a press that never left its column, runs from that column out to the end of the chart away
+ * from the price now: the region one option covers. A drag is the columns it crossed, open at an end that reaches past
+ * or stops on the outermost strike. Null when that would be the whole axis.
+ */
+export function regionOf(strikes: readonly number[], spot: number, a: number, b: number): Region | null {
+  // Column 0 lies below the first strike, column n above the last.
+  const column = (price: number) => strikes.filter(strike => strike <= price).length
+  const first = column(Math.min(a, b)), last = column(Math.max(a, b))
+  const from = strikes[first - 1] ?? null, to = strikes[last] ?? null
+  if (first === last) return a >= spot ? (from === null ? null : { from, to: null }) : (to === null ? null : { from: null, to })
+  // Past the outermost strikes nothing is listed to tell an end from an open one, so a range reaching one is open there.
+  const range = { from: first > 1 ? from : null, to: last < strikes.length - 1 ? to : null }
+  return range.from === null && range.to === null ? null : range
+}
+
+const lowOf = (region: Region) => region.from ?? -Infinity, highOf = (region: Region) => region.to ?? Infinity
+
+/** The selection after one more region is picked: it takes the place of any it overlaps or touches, and the last two picked stand. */
+export function withRegion(regions: readonly Region[], next: Region): Region[] {
+  return [...regions.filter(each => !(lowOf(each) <= highOf(next) && lowOf(next) <= highOf(each))), next].slice(-2)
+}
+
+/** The largest amount a region's orders are built for. */
+const MOST = 1e9
+
+/** A picked region with how far the person raised it (`rise`, below 0 lowered) and leant it toward its upper edge (`tilt`). */
+export type Stake = Region & { rise?: number; tilt?: number }
+
+/**
+ * The orders for the picked regions, for `amount` dollars: a bet that the price ends in one of them, or with `against`,
+ * that it ends in none. It pays in proportion to how far each part was raised (against: by how little it was lowered),
+ * so a higher region takes more of the amount and a leant one pays more toward the end it leans to. Level regions
+ * that each run to an end of the chart are one option bought outright for each (the call at `from`, the put at `to`);
+ * anything else is the orders `prepare` builds for that payoff. Rest posts each buy one tick above the best bid.
+ */
+export function pickTrade({ regions, against = false, strikes, frame, book, specs, spot, amount, mode }: {
+  regions: readonly Stake[]; against?: boolean; strikes: readonly number[]
+  /** The prices an open end runs to, as the chart draws it. The outermost strikes when not given. */
+  frame?: { low: number; high: number }
+  book: readonly BookOption[]; specs: Specs; spot: number; amount: number; mode: 'take' | 'rest'
+}): Prepared | Refusal {
+  const limit = (option: BookOption) => option.bid >= specs.tick ? Math.max(option.bid, Math.min(option.bid + specs.tick, option.ask >= specs.tick ? option.ask - specs.tick : Infinity)) : 0
+  // An amount past any real stake would overflow the sizes built from it.
+  if (amount > MOST) return { refused: 'unpriced' }
+  if (against || regions.some(region => levelled(region.tilt) || (region.from !== null && region.to !== null))) {
+    const low = frame?.low ?? strikes[0], high = frame?.high ?? strikes[strikes.length - 1]
+    // How far the curve was moved at a strike, the way the person asked (down, when betting against); null outside every region.
+    const moved = (strike: number) => {
+      const found = regions.filter(region => strike >= lowOf(region) && strike <= highOf(region)).map(region => (against ? -1 : 1) * movedAt(region, strike, low, high))
+      return found.length ? Math.max(0, ...found) : null
+    }
+    const most = Math.max(0, ...strikes.map(strike => moved(strike) ?? 0))
+    // Nothing moved is a level bet. For: full inside, nothing outside. Against: full outside, and inside only where it was lowered least.
+    const value = (strike: number) => { const at = moved(strike), share = at === null ? 0 : most > 0 ? at / most : 1; return against ? (at === null ? 1 : most > 0 ? 1 - share : 0) : share }
+    const values = strikes.map(value), built = prepare({ knots: strikes.map((strike, index) => ({ strike, value: values[index] })), book, specs, spot, amount, mode, limit })
+    // What can be built may not be what was asked: Rest only buys, and a small amount drops the legs it cannot afford.
+    // The bet must not be at its worst anywhere the person wanted most.
+    if ('legs' in built) {
+      const pays = strikes.map(built.pnl), top = Math.max(...values), worst = Math.min(...pays)
+      if (values.some((each, index) => each === top && !(pays[index] > worst + 1e-6))) return { refused: mode === 'rest' ? 'needs-selling' : 'small' }
+    }
+    // Betting against a region wins almost everywhere, so it pays little: against a small one, less than the fees.
+    return against && 'refused' in built && built.refused === 'fruitless' ? { refused: 'narrow' } : built
+  }
+  if (!(amount > 0) || !Number.isFinite(amount) || !regions.length) return { refused: 'small' }
+  // The amount goes to each region by how far it was raised; evenly when none was.
+  const raised = regions.filter(region => (region.rise ?? 0) > 0), backed = raised.length ? raised : regions
+  const whole = raised.reduce((sum, region) => sum + region.rise!, 0)
+  const take = mode === 'take', bought = []
+  for (const region of backed) {
+    const part = amount * (whole > 0 ? region.rise! / whole : 1 / backed.length)
+    const option = book.find(item => item.strike === (region.from ?? region.to) && item.type === (region.from !== null ? 'C' : 'P'))
+    const price = !option ? 0 : take ? option.ask : limit(option)
+    if (!option || !(price >= specs.tick)) return { refused: 'unpriced' }
+    const perContract = Math.min((take ? specs.takerRate : specs.makerRate) * spot, specs.feeCap * price)
+    const size = Number((Math.floor((part - specs.baseFee) / (price * (1 + OPINE_RATE) + perContract) / specs.step + 1e-9) * specs.step).toFixed(8))
+    if (!(size >= specs.minimum - 1e-9) || !Number.isFinite(size)) return { refused: 'small' }
+    bought.push({ option, side: 'buy' as const, amount: size, price, fee: specs.baseFee + size * perContract, thin: take && size > option.askSize })
+  }
+  const { legs, premium, ours } = charged(bought)
+  const fees = legs.reduce((sum, leg) => sum + leg.fee, 0), cost = premium + fees + ours
+  const end = outcome(bought, cost)
+  if (!end || !Number.isFinite(cost)) return { refused: 'unpriced' }
+  return end.maxProfit > 0 ? { legs, premium, fees, ours, cost, ...end } : { refused: 'fruitless' }
+}
+
+/**
+ * What a bet placed by a click would give up the moment it is placed, for each stretch of the chart where a click
+ * picks the same bet (the columns between strikes, the one holding the price now split there): both fees and what it
+ * pays over each option's fair price, as a share of its cost. 1 where no bet can be placed, 0 where a click picks nothing.
+ */
+export function entryCosts({ strikes, ...rest }: { strikes: readonly number[]; book: readonly BookOption[]; specs: Specs; spot: number; amount: number; mode: 'take' | 'rest' }): (Region & { lost: number })[] {
+  const cuts = [...new Set([...strikes, rest.spot])].sort((a, b) => a - b)
+  return [null, ...cuts].map((from, index) => {
+    const to = cuts[index] ?? null, price = from === null ? (to ?? 0) - 1e-6 : to === null ? from : (from + to) / 2
+    const region = regionOf(strikes, rest.spot, price, price), built = region && pickTrade({ regions: [region], strikes, ...rest })
+    const lost = !built ? 0 : !('legs' in built) ? 1 : (built.fees + built.ours + built.legs.reduce((sum, leg) => sum + leg.amount * Math.max(0, leg.price - leg.option.mark), 0)) / built.cost
+    return { from, to, lost }
+  })
 }
 
 /** An option the person already holds: how many (sold is negative) and what each cost them, fees included. */
