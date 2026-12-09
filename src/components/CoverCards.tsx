@@ -5,7 +5,7 @@ import { useRouter } from 'next/navigation'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { impliedDistribution } from '@/domain/implied'
 import { movePin, togglePin } from '@/domain/pins'
-import { chanceOfMove, encodeCurve, moveFrame, moveSpan, plotOf, rangeEdges, reshape } from '@/domain/ranges'
+import { chanceOfMove, encodeCurve, MOVE_ODDS, moveFrame, moveSpan, plotOf, rangeEdges, reshape } from '@/domain/ranges'
 import { depth, parseChain, type Tickers } from '@/lib/derive-wire'
 import { useLiveTickers } from '@/lib/live'
 import { seenAt, usePast, usePastState, useTrail } from '@/lib/past'
@@ -131,10 +131,10 @@ function Overlay({ cards, tickers, edges, span }: { cards: Card[]; tickers: Tick
       {[-span, -span / 2, 0, span / 2, span].map(move => <text key={move} x={x(move)} y={TALL - 8} textAnchor={move === -span ? 'start' : move === span ? 'end' : 'middle'}>{move ? `${move > 0 ? '+' : ''}${Math.round(move * 1000) / 10}%` : 'Now'}</text>)}
     </svg>
     <ul>
-      {lines.map(line => <li key={line.card.id}><i style={{ background: line.ink }} /><Link href={line.card.href}><b>{line.card.title}</b>{line.card.note && <>, {line.card.note.replace(/^In /, 'in ')}</>}</Link><span>A 20% fall: {line.odds.fall}. A 20% rise: {line.odds.rise}.</span>
+      {lines.map(line => <li key={line.card.id}><i style={{ background: line.ink }} /><Link href={line.card.href}><b>{line.card.title}</b>{line.card.note && <>, {line.card.note.replace(/^In /, 'in ')}</>}</Link><span>{line.odds.fall} chance of {MOVE_ODDS * 100}% fall, {line.odds.rise} of {MOVE_ODDS * 100}% rise.</span>
         {/* Another curve for the same date, moved onto this one's prices, opens this chart as the person's own view: the trade that pays where the two differ. */}
-        {at === null && lines.filter(other => other !== line && other.card.at === line.card.at).map(other =>
-          <Link key={other.card.id} className="pin-trade" href={`${line.card.href}&v=${encodeURIComponent(encodeCurve(reshape(other.fit, line.now / other.now, 1)))}`}>Trade as {other.card.title}</Link>)}
+        {at === null && lines.filter(other => other !== line && other.card.at === line.card.at).map((other, _, others) =>
+          <Link key={other.card.id} className="pin-trade" href={`${line.card.href}&v=${encodeURIComponent(encodeCurve(reshape(other.fit, line.now / other.now, 1)))}`}>Trade difference {others.length > 1 && `with ${other.card.title} `}as {line.card.title}</Link>)}
       </li>)}
     </ul>
   </div>

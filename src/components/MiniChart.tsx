@@ -41,8 +41,8 @@ export function MiniChart({ id, ranges, shares, now, priced, frame, move, trail 
       <text x={WIDTH} y={LABELS} textAnchor="end">{at(high)}</text>
     </>}
     {odds && <>
-      <text x="0" y={HEIGHT - 4}>A {MOVE_ODDS * 100}% fall: {odds.fall}</text>
-      <text x={WIDTH} y={HEIGHT - 4} textAnchor="end">A {MOVE_ODDS * 100}% rise: {odds.rise}</text>
+      <text x="0" y={HEIGHT - 4}>{odds.fall} chance of {MOVE_ODDS * 100}% fall</text>
+      <text x={WIDTH} y={HEIGHT - 4} textAnchor="end">{odds.rise} chance of {MOVE_ODDS * 100}% rise</text>
     </>}
   </svg>
 }
