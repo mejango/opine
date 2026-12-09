@@ -21,6 +21,9 @@ export function proxy(request: NextRequest) {
   headers.set('Content-Security-Policy', policy)
   const response = NextResponse.next({ request: { headers } })
   response.headers.set('Content-Security-Policy', policy)
+  // The date last asked for is where the next visit with no date starts.
+  const date = request.nextUrl.searchParams.get('expiry')
+  if (date && /^\d{8}$/.test(date)) response.cookies.set('expiry', date, { maxAge: 31_536_000, sameSite: 'lax', path: '/' })
   return response
 }
 

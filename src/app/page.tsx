@@ -4,6 +4,7 @@ import { CoverGhost, MarketGhost } from '@/components/Ghosts'
 import { Market } from '@/components/Market'
 import { listAssets, readAsset, readTickers } from '@/lib/derive'
 import type { Metadata } from 'next'
+import { cookies } from 'next/headers'
 import { decodeCurve, encodeCurve } from '@/domain/ranges'
 import { chooseExpiry, serverNow } from '@/lib/derive-wire'
 
@@ -45,7 +46,8 @@ export async function generateMetadata({ searchParams }: { searchParams: Promise
 }
 
 export default async function HomePage({ searchParams }: { searchParams: Promise<{ asset?: string; expiry?: string }> }) {
-  const wanted = await searchParams
+  const asked = await searchParams
+  const wanted = { ...asked, expiry: asked.expiry ?? (await cookies()).get('expiry')?.value }
   const { asset, expiry } = wanted
   // One boundary, with no key, for every view: the first load shows the view's outline, and a move from one view to
   // another keeps what is on screen until the next has been read, with no outline in between.
