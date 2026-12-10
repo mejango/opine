@@ -187,6 +187,8 @@ function Chart({ hidden, depth, lead, past, trail, candles, ranges, shares, now,
   // The region under a press that has not been let go of yet.
   const [sweep, setSweep] = useState<Region | null>(null)
   const pressedAt = useRef<number | null>(null)
+  // A selected region held by its body: dragged, it slides whole from strike to strike. Let go without moving, it is a tap.
+  const slide = useRef<{ region: Region; from: Region; at: number; moved: boolean } | null>(null)
   // While a handle is held the side panel stays as it is: if it closed when a region opened out to the whole chart, the
   // chart would resize under the pointer and the region would flip back and forth.
   const [gripping, setGripping] = useState(false)
@@ -417,8 +419,9 @@ function Chart({ hidden, depth, lead, past, trail, candles, ranges, shares, now,
   }
   // Letting go of a press settles the region; a press taken away (a scroll, a lost pointer) leaves the last one standing.
   const endPick = (event: { clientX: number; currentTarget: Element }, settle: boolean) => {
-    const from = pressedAt.current
+    const from = slide.current?.moved ? null : pressedAt.current
     pressedAt.current = null
+    slide.current = null
     setSweep(null)
     const next = settle && from !== null && now ? regionOf(edges, now, from, priceAt(event)) : null
     if (next) pickRegion(next)
@@ -497,6 +500,22 @@ function Chart({ hidden, depth, lead, past, trail, candles, ranges, shares, now,
     setRegions(all => whole ? [] : [...all.filter(each => !same(each)), wider])
     if (whole && !mine && !lifts.some(lift => !same(lift)) && fit) onMine?.(fit)
   }
+  const edgeNear = (price: number) => edges.reduce((best, edge, index) => Math.abs(edge - price) < Math.abs(edges[best] - price) ? index : best, 0)
+  // Sliding keeps the region's width in strikes. It stops at the chart's ends and short of any other region.
+  const pullSlide = (price: number) => {
+    const held = slide.current, last = edges.length - 1
+    if (!held) return
+    const first = held.from.from === null ? 0 : edges.indexOf(held.from.from), end = held.from.to === null ? last : edges.indexOf(held.from.to)
+    const by = Math.max(-first, Math.min(last - end, edgeNear(price) - held.at))
+    const moved: Region = { from: first + by <= 0 ? null : edges[first + by], to: end + by >= last ? null : edges[end + by] }
+    const same = sameAs(held.region)
+    if (same(moved) || regions.some(each => !same(each) && (each.from ?? -Infinity) < (moved.to ?? Infinity) && (each.to ?? Infinity) > (moved.from ?? -Infinity))) return
+    held.moved = true
+    setReceipt(null)
+    setLifts(all => all.map(lift => same(lift) ? { ...lift, ...moved } : lift))
+    setRegions(all => [...all.filter(each => !same(each)), moved])
+    held.region = moved
+  }
   // Whether a press lands on the curve itself: one of its dots, or close to its line. That is where it is shaped from.
   const onCurve = (event: { clientX: number; clientY: number }) => {
     // With a region picked the curve is the region's to move: its own dots are put away, and Reset brings them back.
@@ -530,7 +549,9 @@ function Chart({ hidden, depth, lead, past, trail, candles, ranges, shares, now,
           if (canPick && now && event.button === 0 && !onCurve(event)) {
             event.currentTarget.setPointerCapture(event.pointerId)
             pressedAt.current = priceAt(event)
-            setSweep(regionOf(edges, now, pressedAt.current, pressedAt.current))
+            const [sx] = spot(event), inside = zones.find(zone => sx > zone.xl && sx < zone.xr && regions.some(sameAs(zone.region)))
+            if (inside) slide.current = { region: inside.region, from: inside.region, at: edgeNear(pressedAt.current), moved: false }
+            else setSweep(regionOf(edges, now, pressedAt.current, pressedAt.current))
             return
           }
           if (!shape || event.button !== 0) return
@@ -553,7 +574,8 @@ function Chart({ hidden, depth, lead, past, trail, candles, ranges, shares, now,
           if (sticks) { if (event.currentTarget.hasPointerCapture(event.pointerId)) pick(event); if (event.pointerType !== 'touch') setOver(slotAt(event)); return }
           if (fingers.current.has(event.pointerId)) fingers.current.set(event.pointerId, { x: event.clientX, y: event.clientY })
           if (grip.current) return pullGrip(event)
-          if (pressedAt.current !== null && now) setSweep(regionOf(edges, now, pressedAt.current, priceAt(event)))
+          if (slide.current) pullSlide(priceAt(event))
+          else if (pressedAt.current !== null && now) setSweep(regionOf(edges, now, pressedAt.current, priceAt(event)))
           if (event.pointerType !== 'touch') {
             const bounds = event.currentTarget.getBoundingClientRect()
             setProbe(clamp(low + ((event.clientX - bounds.left) / bounds.width * width - plotLeft) / plotWidth * span))
