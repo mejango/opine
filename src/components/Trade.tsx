@@ -158,6 +158,8 @@ export function Trade({ probe, onProbe: setProbe, chance, expected, prepared, li
       const asset = ready.legs[0]?.option.name.split('-')[0] ?? ''
       const sells = ready.legs.filter(leg => leg.side === 'sell'), buys = ready.legs.length - sells.length
       const hasThin = mode === 'take' && ready.legs.some(leg => leg.thin)
+      // What taking now pays over the market's middle prices: the gap between each order's price and its mark.
+      const crossing = mode === 'take' ? ready.legs.reduce((sum, leg) => sum + leg.amount * (leg.side === 'buy' ? leg.price - leg.option.mark : leg.option.mark - leg.price), 0) : 0
       return <>
         <div className="trade-view">
         <dl className="trade-stats">
@@ -199,7 +201,7 @@ export function Trade({ probe, onProbe: setProbe, chance, expected, prepared, li
         </dl>
         <p className="trade-where" aria-live="off">{probe === null ? <>Profit if it ends <b>{regions || 'nowhere'}</b>.{regions && chance && (chance.mine ? ` You give that ${chance.mine}, the market ${chance.market}.` : ` The market gives that ${chance.market}.`)}</>
           : <>At {formatPrice(probe)} you {ready.pnl(probe) >= 0 ? 'make' : 'lose'} <b className={ready.pnl(probe) >= 0 ? 'profit' : 'loss'}>{round(Math.abs(ready.pnl(probe)))}</b></>}</p>
-        {probe === null && expected !== undefined && Number.isFinite(expected) && <p className="trade-where">Average if your odds are right: <b className={expected >= 0 ? 'profit' : 'loss'}>{expected >= 0 ? '+' : '-'}{round(Math.abs(expected))}</b></p>}
+        {probe === null && expected !== undefined && Number.isFinite(expected) && <p className="trade-where">Average if your odds are right: <b className={expected >= 0 ? 'profit' : 'loss'}>{expected >= 0 ? '+' : '-'}{round(Math.abs(expected))}</b>{expected < 0 && crossing >= 1 && <>. Taking now costs <b>{round(crossing)}</b> over mid prices; resting names your own.</>}</p>}
         </div>
         {ready.legs.length === 0 ? <div className="trade-row trade-idle">
           <button type="button" disabled>Change now</button>
