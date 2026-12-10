@@ -311,3 +311,8 @@ Removed 2026-12-10 (jango: "i dont understand what it is"): the "Costly to enter
 - [x] Percent is the default axis (jango: "why not always default to percent?"). The span is no longer a fixed 50%: `moveSpan` takes the middle card's reach for a gallery and the widest for the overlay, so near dates are not spikes and far ones are not cut off.
 - [x] The Axis switch is gone: every chart reads in percent only (jango, 2026-12-09: "always do percent and only percent").
 - [x] Overlay: each curve offers "Trade as X" for every other pin on the same date. It opens that chart with X's curve, moved onto its prices by `reshape`, as the person's view (`?v=`), so the existing panel prepares the trade. Live only, same date only.
+
+## A market as one sentence (2026-12-10)
+- [x] `src/domain/claims.ts` owns the sentence: the market's 90% span and even-odds price read by the chart's own rule (`priceWithAbove`), or a shared view's biggest difference from the market at a strike.
+- [x] It leads the market's share card (`/api/og`) and is the link's `og:title` and description. The browser tab title keeps the question.
+- [x] Candles: price labels moved to a right-hand gutter, hour labels spaced wider, "Even odds" (the pale line across each body) added to the legend.

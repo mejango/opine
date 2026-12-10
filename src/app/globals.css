@@ -104,7 +104,8 @@ svg.chart:has(.candle) { cursor: pointer; }
 .candle-middle { stroke: var(--paper); stroke-width: 2; }
 .candle-spot { fill: none; stroke: var(--blue); stroke-width: 1.8; }
 .candle-rung { stroke: var(--line); stroke-opacity: .7; }
-.distribution-body, .distribution-wick, .distribution-spot { display: inline-flex; align-items: center; gap: 6px; }
+.distribution-body, .distribution-wick, .distribution-middle, .distribution-spot { display: inline-flex; align-items: center; gap: 6px; }
+.distribution-middle::before { content: ''; width: 10px; height: 12px; background: linear-gradient(var(--accent) 0 5px, var(--paper) 5px 7px, var(--accent) 7px); }
 .distribution-body::before { content: ''; width: 10px; height: 12px; background: var(--accent); }
 .distribution-wick::before { content: ''; height: 14px; border-left: 1.5px solid var(--cta); }
 .distribution-spot::before { content: ''; width: 20px; border-top: 2px solid var(--blue); }

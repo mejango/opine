@@ -760,3 +760,21 @@ describe('move axis', () => {
     expect(moveFrame(100, .25)).toEqual({ low: 75, high: 125 })
   })
 })
+
+describe('claims', () => {
+  it('says the market as a 90% span, and a view by the strike where it differs most', async () => {
+    const { claim } = await import('../src/domain/claims')
+    const { plotOf, priceCurve, reshape } = await import('../src/domain/ranges')
+    const tickers = JSON.parse(readFileSync(new URL('./fixtures/eth-20261225-tickers.json', import.meta.url), 'utf8')).result.tickers
+    const chain = parseChain(tickers, Date.UTC(2026, 11, 25, 8) / 1000)
+    const { ranges, shares } = impliedDistribution(chain), { curve, fit } = plotOf(ranges, shares)
+    const market = claim({ asset: 'ETH', when: '29 Jan', ranges, shares, curve: curve!, now: chain.spot })
+    expect(market.headline).toMatch(/^Market: 90% chance ETH ends between \$[\d,.]+ and \$[\d,.]+ on 29 Jan$/)
+    expect(market.detail).toMatch(/^Even odds at \$[\d,.]+\. .+ chance of a 20% rise, .+ of a 20% fall\.$/)
+    const higher = claim({ asset: 'ETH', when: '29 Jan', ranges, shares, curve: curve! }, priceCurve(reshape(fit!, 1.1, 1)))
+    expect(higher.headline).toMatch(/^This view: \d+% chance ETH ends above \$[\d,.]+ on 29 Jan$/)
+    const said = Number(/(\d+)%/.exec(higher.headline)![1]), marketSays = Number(/(\d+)%/.exec(higher.detail)![1])
+    expect(said).toBeGreaterThan(marketSays)
+    expect(claim({ asset: 'ETH', when: '29 Jan', ranges, shares, curve: curve! }, priceCurve(reshape(fit!, .9, 1))).headline).toContain('ends below')
+  })
+})

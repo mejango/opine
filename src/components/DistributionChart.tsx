@@ -365,10 +365,11 @@ function Chart({ hidden, depth, lead, past, trail, candles, ranges, shares, now,
     const all = [...candles.saved, ...(candles.live ? [candles.live] : [])]
     if (!all.length) return null
     const lowest = Math.min(...all.map(candle => Math.min(candle.low, candle.spot || candle.low))), highest = Math.max(...all.map(candle => Math.max(candle.high, candle.spot)))
-    const top = TOP + 48, air = (highest - lowest) * .04 || 1, slot = plotWidth / all.length, wide = Math.max(1.5, Math.min(26, slot * .62))
+    // The price labels stand in a gutter at the right, clear of the candles and of the controls in the top left corner.
+    const top = TOP + 48, air = (highest - lowest) * .04 || 1, slot = (plotWidth - 62) / all.length, wide = Math.max(1.5, Math.min(26, slot * .62))
     const py = (price: number) => round(top + (highest + air - price) / (highest - lowest + 2 * air) * (axis - top))
     const cx = (index: number) => round(plotLeft + slot * (index + .5))
-    const every = Math.max(1, Math.ceil(84 / slot))
+    const every = Math.max(1, Math.ceil(112 / slot))
     return { all, py, cx, wide, every, slot, rungs: [0, 1, 2, 3].map(step => lowest + (highest - lowest) * step / 3), on: (candle: Candle) => candle === candles.live ? candles.at === null : candle.t === candles.at }
   })() : null
   const slotAt = (event: { clientX: number; clientY: number }) => sticks ? Math.min(sticks.all.length - 1, Math.max(0, Math.floor((spot(event)[0] - plotLeft) / sticks.slot))) : 0
@@ -692,7 +693,7 @@ function Chart({ hidden, depth, lead, past, trail, candles, ranges, shares, now,
         }).join(' ')} />}
         </>}
         {sticks && <g pointerEvents="none">
-          {sticks.rungs.map(price => <g key={price}><line className="candle-rung" x1={LEFT} x2={width - RIGHT} y1={sticks.py(price)} y2={sticks.py(price)} /><text x={LEFT} y={sticks.py(price) - 5}>{formatPrice(price)}</text></g>)}
+          {sticks.rungs.map(price => <g key={price}><line className="candle-rung" x1={LEFT} x2={width - RIGHT} y1={sticks.py(price)} y2={sticks.py(price)} /><text x={width - RIGHT} y={sticks.py(price) - 5} textAnchor="end">{formatPrice(price)}</text></g>)}
           {sticks.all.map((candle, index) => <g key={candle === candles!.live ? 'now' : candle.t} className="candle" data-on={sticks.on(candle) ? 'true' : undefined} data-over={index === over ? 'true' : undefined}>
             <line className="candle-wick" x1={sticks.cx(index)} x2={sticks.cx(index)} y1={sticks.py(candle.high)} y2={sticks.py(candle.low)} />
             <rect className="candle-body" x={round(sticks.cx(index) - sticks.wide / 2)} width={round(sticks.wide)} y={sticks.py(candle.to)} height={Math.max(1, round(sticks.py(candle.from) - sticks.py(candle.to)))} />
@@ -717,7 +718,7 @@ function Chart({ hidden, depth, lead, past, trail, candles, ranges, shares, now,
     <div className="distribution-legend">
       {depth && <span className="chart-note">{depth}</span>}
       {hovered ? <b className="chart-read">{hovered === candles?.live ? 'Now' : `${hour.format(hovered.t * 1000)} UTC`}: {hovered.spot > 0 && `price ${formatPrice(hovered.spot)}, `}even odds at {formatPrice(hovered.middle)}</b> : reading && <b className="chart-read">{formatPrice(reading.at)}: {reading.sides.below} below, {reading.sides.above} above{reading.mineAbove !== undefined && `. You say ${formatChance(reading.mineAbove)} above`}</b>}
-      {sticks ? <><span className="distribution-body">Middle half of the odds</span><span className="distribution-wick">All but 1 in 10 each way</span><span className="distribution-spot">Price then</span></> : <>
+      {sticks ? <><span className="distribution-body">Middle half of the odds</span><span className="distribution-wick">All but 1 in 10 each way</span><span className="distribution-middle">Even odds</span><span className="distribution-spot">Price then</span></> : <>
       <span className="distribution-crowd">Market</span>
       {trails.length > 0 && <span className="distribution-trail">Market earlier</span>}
       {bars.some(bar => bar.tail) && <span className="distribution-tail">Past the last strike</span>}

@@ -210,14 +210,16 @@ export function chanceWithin(stretches: readonly { from: number | null; to: numb
   const within = (above: typeof market) => formatChance(stretches.reduce((sum, stretch) => sum + above(stretch.from, 1) - above(stretch.to, 0), 0))
   return { market: within(market), mine: mine && within(mine) }
 }
-/** The price the chart reads as an even chance either way, searched between two prices. */
-export function middlePrice(ranges: readonly RangeBin[], shares: readonly number[], curve: PriceCurve, low: number, high: number): number {
+/** The price the chart reads as leaving this chance of ending above it, searched between two prices. */
+export function priceWithAbove(ranges: readonly RangeBin[], shares: readonly number[], curve: PriceCurve, low: number, high: number, above: number): number {
   for (let step = 0; step < 40; step++) {
     const middle = (low + high) / 2
-    if (smoothShareAtOrAbove(ranges, shares, curve.cdf, middle) > .5) low = middle; else high = middle
+    if (smoothShareAtOrAbove(ranges, shares, curve.cdf, middle) > above) low = middle; else high = middle
   }
   return (low + high) / 2
 }
+/** The price the chart reads as an even chance either way, searched between two prices. */
+export const middlePrice = (ranges: readonly RangeBin[], shares: readonly number[], curve: PriceCurve, low: number, high: number) => priceWithAbove(ranges, shares, curve, low, high, .5)
 /** A chance as a whole percent, with the ends kept honest: never 0% or 100% for something that can happen. */
 export const formatChance = (share: number) => share < .005 ? 'under 1%' : share > .995 ? 'over 99%' : `${Math.round(share * 100)}%`
 

@@ -5,8 +5,10 @@ import { Market } from '@/components/Market'
 import { listAssets, readAsset, readTickers } from '@/lib/derive'
 import type { Metadata } from 'next'
 import { cookies } from 'next/headers'
-import { decodeCurve, encodeCurve } from '@/domain/ranges'
-import { chooseExpiry, serverNow } from '@/lib/derive-wire'
+import { claim, sayDate } from '@/domain/claims'
+import { impliedDistribution } from '@/domain/implied'
+import { decodeCurve, encodeCurve, plotOf, priceCurve } from '@/domain/ranges'
+import { chooseExpiry, parseChain, serverNow } from '@/lib/derive-wire'
 
 const message = (error: unknown) => error instanceof Error ? error.message : 'Derive could not be read.'
 
@@ -33,6 +35,15 @@ async function load(wanted: { asset?: string; expiry?: string }) {
   }
 }
 
+async function sentence(asset: string, expiry: string | undefined, shared: ReturnType<typeof decodeCurve>) {
+  const read = await load({ asset, expiry })
+  if (!read.tickers || !read.expiry || read.asset !== asset) return null
+  const chain = parseChain(read.tickers, read.expiry.at), { ranges, shares } = impliedDistribution(chain), { curve, low, high } = plotOf(ranges, shares)
+  if (!curve) return null
+  const view = shared && decodeCurve(encodeCurve(shared), { low, high })
+  return claim({ asset, when: sayDate(read.expiry.at, Date.now()), ranges, shares, curve, now: chain.spot || undefined }, view ? priceCurve(view) : null)
+}
+
 /** A market's link previews as that market's own picture; the cover and an asset's dates keep the site's. */
 export async function generateMetadata({ searchParams }: { searchParams: Promise<{ asset?: string; expiry?: string; v?: string }> }): Promise<Metadata> {
   const { asset, expiry, v } = await searchParams
@@ -42,7 +53,10 @@ export async function generateMetadata({ searchParams }: { searchParams: Promise
   // The hour is part of the address, so a link shared later is drawn again and not served from a preview kept since.
   const image = { url: `/api/og?asset=${asset}${date}${view}&h=${Math.floor(Date.now() / 3_600_000)}`, width: 1200, height: 630, alt: `Where option prices say ${asset} will be` }
   const title = `Where will ${asset} be? Opine`
-  return { title, openGraph: { title, siteName: 'Opine', type: 'website', images: [image] }, twitter: { card: 'summary_large_image', images: [image] } }
+  // The link's own text is the market as one sentence, the same one its picture leads with. Unreadable, it keeps the question.
+  const said = await sentence(asset, expiry, shared).catch(() => null)
+  const link = said ? { title: said.headline, description: said.detail } : { title }
+  return { title, openGraph: { ...link, siteName: 'Opine', type: 'website', images: [image] }, twitter: { card: 'summary_large_image', ...link, images: [image] } }
 }
 
 export default async function HomePage({ searchParams }: { searchParams: Promise<{ asset?: string; expiry?: string }> }) {

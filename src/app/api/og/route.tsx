@@ -4,14 +4,14 @@ import { join } from 'node:path'
 import { ImageResponse } from 'next/og'
 import { drawable, trailOf } from '@/domain/history'
 import { impliedDistribution } from '@/domain/implied'
-import { chanceEitherSide, decodeCurve, densityLine, formatPrice, middlePrice, plotOf, priceCurve } from '@/domain/ranges'
+import { claim, sayDate } from '@/domain/claims'
+import { decodeCurve, densityLine, formatPrice, plotOf, priceCurve } from '@/domain/ranges'
 import { listAssets, readAsset, readTickers } from '@/lib/derive'
 import { chooseExpiry, parseChain } from '@/lib/derive-wire'
 import { past } from '@/lib/history'
 
-const W = 1200, H = 630, LEFT = 60, RIGHT = W - 60, TOP = 272, AXIS = 552
+const W = 1200, H = 630, LEFT = 60, RIGHT = W - 60, TOP = 318, AXIS = 552
 const INK = '#2a2342', MUTED = '#6f5946', ACCENT = '#c2531a', CTA = '#b24a14'
-const day = new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', day: 'numeric', month: 'short' })
 
 // The site's headline face is a system font, which a server does not have: Alegreya stands in for it here.
 const face = (file: string) => readFile(join(process.cwd(), 'node_modules/@fontsource/alegreya/files', file))
@@ -22,9 +22,9 @@ let fonts: Promise<{ name: string; data: Buffer; weight: 600 | 700; style: 'norm
 const loadFonts = () => fonts ??= Promise.all(([600, 700] as const).map(async weight => ({ name: 'Alegreya', data: await face(`alegreya-latin-${weight}-normal.woff`), weight, style: 'normal' as const })))
 
 /**
- * The picture a shared link to a market shows: `?asset=BTC&expiry=20261218`. The question, the market's curve over its
- * dotted bars, the last day's earlier curves faint behind it, the price now and the price with even odds either side.
- * It asks the question and shows the odds; it does not call them a forecast.
+ * The picture a shared link to a market shows: `?asset=BTC&expiry=20261218`. The market as one sentence someone can
+ * repeat (or a shared view's own sentence), over the market's curve and dotted bars, the last day's earlier curves
+ * faint behind it and the price now. It reports the odds; it does not call them a forecast.
  * A market that cannot be read is never drawn: the link shows the site's own picture instead.
  */
 export async function GET(request: Request) {
@@ -75,17 +75,15 @@ ${sharedLine ? `<path d="${path(sharedLine)}" fill="none" stroke="#33407f" strok
 
     // Bar edges labelled left to right, skipping any that would crowd the one before, as on the page.
     const ticks = edges.reduce<number[]>((kept, edge) => !kept.length || x(edge) - x(kept[kept.length - 1]) >= 118 ? [...kept, edge] : kept, [])
-    const middle = middlePrice(ranges, shares, curve, low, high), sides = chanceEitherSide(ranges, shares, curve, middle)
-    const year = new Date(expiry.at * 1000).getUTCFullYear()
-    const when = `${day.format(expiry.at * 1000)}${year === new Date().getUTCFullYear() ? '' : ` ${year}`}`
+    const said = claim({ asset, when: sayDate(expiry.at, Date.now()), ranges, shares, curve, now: chain.spot || undefined }, sharedCurve)
     const label = (at: number, top: number, text: string, style: object) => <div style={{ position: 'absolute', left: at - 150, top, width: 300, display: 'flex', justifyContent: 'center', ...style }}>{text}</div>
 
     return new ImageResponse(<div style={{ width: W, height: H, display: 'flex', position: 'relative', fontFamily: 'Alegreya', fontWeight: 600, color: INK }}>
       <img alt="" width={W} height={H} src={`data:image/svg+xml;base64,${Buffer.from(drawing).toString('base64')}`} style={{ position: 'absolute', left: 0, top: 0 }} />
       <div style={{ position: 'absolute', left: LEFT, top: 28, display: 'flex', alignItems: 'center', fontWeight: 700, fontSize: 34 }}><img alt="" width={36} height={43} src={await loadTree()} style={{ marginRight: 10 }} />Opine</div>
       <div style={{ position: 'absolute', right: W - RIGHT, top: 42, display: 'flex', fontSize: 22, color: MUTED }}>opine.money</div>
-      <div style={{ position: 'absolute', left: LEFT, top: 82, display: 'flex', fontSize: 72, letterSpacing: -1 }}>{`Where will ${asset} be on ${when}?`}</div>
-      <div style={{ position: 'absolute', left: LEFT, top: 180, display: 'flex', fontSize: 28 }}>{sharedCurve ? `Market middle ${formatPrice(middle)}, shared view ${formatPrice(sharedCurve.quantile(.5))}` : `${formatPrice(middle)}: ${sides.below} below, ${sides.above} above`}</div>
+      <div style={{ position: 'absolute', left: LEFT, top: 84, width: RIGHT - LEFT, display: 'flex', fontSize: 58, lineHeight: 1.08, letterSpacing: -1 }}>{said.headline}</div>
+      <div style={{ position: 'absolute', left: LEFT, top: 222, display: 'flex', fontSize: 27, color: MUTED }}>{said.detail}</div>
       {now !== undefined && label(Math.min(RIGHT - 110, Math.max(LEFT + 110, x(now))), TOP - 50, `Now ${formatPrice(now)}`, { fontSize: 24, color: ACCENT })}
       {ticks.map(tick => label(x(tick), AXIS + 10, formatPrice(tick), { fontSize: 20, color: MUTED }))}
     </div>, { width: W, height: H, fonts: await loadFonts(), headers: { 'Cache-Control': 'public, max-age=300' } })
