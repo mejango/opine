@@ -160,7 +160,6 @@ export function Trade({ probe, onProbe: setProbe, chance, expected, prepared, li
       return <>
         <div className="trade-view">
         <dl className="trade-stats">
-          <div><dt>{mode === 'take' ? 'Max loss' : 'Max loss if all fill'}</dt><dd className="loss">{round(ready.maxLoss + slip)}</dd></div>
           <div><dt>Max profit</dt><dd className={ready.maxProfit < 0 ? 'loss' : 'profit'}>{Number.isFinite(ready.maxProfit) ? round(ready.maxProfit) : 'No limit'}</dd></div>
         </dl>
         <svg className="trade-chart" viewBox={`0 0 ${width} ${PANEL}`} role="img"
@@ -193,6 +192,10 @@ export function Trade({ probe, onProbe: setProbe, chance, expected, prepared, li
           {/* The loss is stated above; its label is drawn only where it has room under the zero line. */}
           {bottom - y(0) > 28 && <text x={left + 6} y={bottom - 5}>{round(floor)}</text>}
         </svg>
+        {/* Profit is stated over the drawing and loss under it, each beside the side of the zero line it fills. */}
+        <dl className="trade-stats trade-stats-under">
+          <div><dt>{mode === 'take' ? 'Max loss' : 'Max loss if all fill'}</dt><dd className="loss">{round(ready.maxLoss + slip)}</dd></div>
+        </dl>
         <p className="trade-where" aria-live="off">{probe === null ? <>Profit if it ends <b>{regions || 'nowhere'}</b>.{regions && chance && (chance.mine ? ` You give that ${chance.mine}, the market ${chance.market}.` : ` The market gives that ${chance.market}.`)}</>
           : <>At {formatPrice(probe)} you {ready.pnl(probe) >= 0 ? 'make' : 'lose'} <b className={ready.pnl(probe) >= 0 ? 'profit' : 'loss'}>{round(Math.abs(ready.pnl(probe)))}</b></>}</p>
         {probe === null && expected !== undefined && Number.isFinite(expected) && <p className="trade-where">Average if your odds are right: <b className={expected >= 0 ? 'profit' : 'loss'}>{expected >= 0 ? '+' : '-'}{round(Math.abs(expected))}</b></p>}
