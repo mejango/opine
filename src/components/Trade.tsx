@@ -149,7 +149,8 @@ export function Trade({ probe, onProbe: setProbe, chance, expected, prepared, li
       const line = prices.map((price, index) => `${x(price)},${y(values[index])}`).join(' ')
       const withoutLine = without && prices.map(price => `${x(price)},${top + (ceiling - without(price)) / (ceiling - floor) * (bottom - top)}`).join(' ')
       const open = (values: number[], sign: number) => (values[values.length - 1] - values[values.length - 2]) * sign > 1e-6
-      const area = `${x(low)},${y(0)} ${line} ${x(high)},${y(0)}`
+      // The shading follows the look while orders are switched off, so the filled area is the trade being read.
+      const area = `${x(low)},${y(0)} ${without ? prices.map(price => `${x(price)},${y(Math.max(floor, without(price)))}`).join(' ') : line} ${x(high)},${y(0)}`
       const regions = ready.regions.map(region => region.from === null ? `below ${formatPrice(region.to!)}` : region.to === null ? `above ${formatPrice(region.from)}`
         : `${formatPrice(region.from)} to ${formatPrice(region.to)}`).join(', ')
       // What is sent is exactly the prepared orders, as they stand when the button is pressed. Live price ticks must not restart a sign-in or a deposit under way.
@@ -182,7 +183,7 @@ export function Trade({ probe, onProbe: setProbe, chance, expected, prepared, li
           {now !== undefined && now > low && now < high && <line className="trade-now" x1={x(now)} x2={x(now)} y1={top} y2={bottom} />}
           <polyline className="trade-line" points={line} />
           {withoutLine && <polyline className="trade-without" points={withoutLine} clipPath={`url(#${clip}c)`} />}
-          {partLine && <polyline className="trade-part" points={partLine} clipPath={`url(#${clip}c)`} />}
+          {partLine && !without && <polyline className="trade-part" points={partLine} clipPath={`url(#${clip}c)`} />}
           {probe !== null && <g className="trade-probe" pointerEvents="none">
             <line x1={x(probe)} x2={x(probe)} y1={top} y2={bottom} />
             <circle cx={x(probe)} cy={y(ready.pnl(probe))} r="7" />
