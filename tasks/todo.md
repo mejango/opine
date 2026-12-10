@@ -316,3 +316,6 @@ Removed 2026-12-10 (jango: "i dont understand what it is"): the "Costly to enter
 - [x] `src/domain/claims.ts` owns the sentence: the market's 90% span and even-odds price read by the chart's own rule (`priceWithAbove`), or a shared view's biggest difference from the market at a strike.
 - [x] It leads the market's share card (`/api/og`) and is the link's `og:title` and description. The browser tab title keeps the question.
 - [x] Candles: price labels moved to a right-hand gutter, hour labels spaced wider, "Even odds" (the pale line across each body) added to the legend.
+
+## Switch an order off to see its effect (2026-12-10, kmac88's ask)
+- [x] Clicking an order row in the trade panel strikes it out and draws the trade without it as a dashed line, with its max loss and profit. A look only: every prepared order is still sent, so no order can be dropped into a bare sale.

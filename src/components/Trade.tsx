@@ -84,6 +84,9 @@ export function Trade({ probe, onProbe: setProbe, chance, expected, prepared, li
   }
   // The order pointed at in the list: its own line is drawn on the profit drawing.
   const [pointed, setPointed] = useState<string | null>(null)
+  // Orders switched off to see the trade without them. A look only: what is sent is always every prepared order.
+  const [off, setOff] = useState<readonly string[]>([])
+  const flip = (name: string) => setOff(off.includes(name) ? off.filter(each => each !== name) : [...off, name])
   const part = ready?.legs.find(leg => leg.option.name === pointed)
   // A Take is sent with this ceiling on its total cost: the quote plus the allowed slip. The loss cannot pass it.
   const limit = ready ? ready.cost + (ready.slip ?? ready.cost * SLIPPAGE) : 0
@@ -124,9 +127,15 @@ export function Trade({ probe, onProbe: setProbe, chance, expected, prepared, li
       // Straight between strikes, so these prices are every corner of the line.
       const prices = [low, ...new Set((ready.strikes ?? ready.legs.map(leg => leg.option.strike)).filter(strike => strike > low && strike < high).sort((a, b) => a - b)), high]
       const values = prices.map(ready.pnl)
+      // The trade with the switched-off orders left out: its line, and how far it can lose or win, from zero on to twice the top price.
+      const dropped = ready.legs.filter(leg => off.includes(leg.option.name)).map(partOf)
+      const without = dropped.length ? (price: number) => ready.pnl(price) - dropped.reduce((sum, own) => sum + own(price), 0) : null
+      const spread = without && [0, ...prices, high * 2].map(without)
+      // While such a look is on, the drawing makes room for its line too, within the same eight times the cost either way.
+      const seen = without ? [...values, ...prices.map(without)] : values, most = Math.max(ready.cost, ready.maxLoss) * 8
       const PANEL = 150, top = 12, bottom = PANEL - 12
       // A long shot's profit is cut off at eight times the cost, so the loss stays visible.
-      const ceiling = Math.max(1, Math.min(Math.max(...values), Math.max(ready.cost, ready.maxLoss) * 8)), floor = Math.min(0, ...values)
+      const ceiling = Math.max(1, Math.min(Math.max(...seen), most)), floor = Math.max(Math.min(0, ...seen), Math.min(0, ...values, -most))
       const y = (value: number) => Math.round((top + (ceiling - Math.min(ceiling, value)) / (ceiling - floor) * (bottom - top)) * 100) / 100
       // One order's bend: its line with what it costs or pays up front left out, so it sits on zero where the option is worth nothing.
       const whole = part && partOf(part), side = part && (part.option.type === 'C' ? 'above' : 'below')
@@ -138,6 +147,8 @@ export function Trade({ probe, onProbe: setProbe, chance, expected, prepared, li
       const partLine = own && [low, part.option.strike, high].filter(price => price >= low && price <= high)
         .map(price => `${x(price)},${top + (ceiling - own(price)) / (ceiling - floor) * (bottom - top)}`).join(' ')
       const line = prices.map((price, index) => `${x(price)},${y(values[index])}`).join(' ')
+      const withoutLine = without && prices.map(price => `${x(price)},${top + (ceiling - without(price)) / (ceiling - floor) * (bottom - top)}`).join(' ')
+      const open = (values: number[], sign: number) => (values[values.length - 1] - values[values.length - 2]) * sign > 1e-6
       const area = `${x(low)},${y(0)} ${line} ${x(high)},${y(0)}`
       const regions = ready.regions.map(region => region.from === null ? `below ${formatPrice(region.to!)}` : region.to === null ? `above ${formatPrice(region.from)}`
         : `${formatPrice(region.from)} to ${formatPrice(region.to)}`).join(', ')
@@ -171,12 +182,13 @@ export function Trade({ probe, onProbe: setProbe, chance, expected, prepared, li
           <line className="trade-zero" x1={left} x2={width - right} y1={y(0)} y2={y(0)} />
           {now !== undefined && now > low && now < high && <line className="trade-now" x1={x(now)} x2={x(now)} y1={top} y2={bottom} />}
           <polyline className="trade-line" points={line} />
+          {withoutLine && <polyline className="trade-without" points={withoutLine} clipPath={`url(#${clip}c)`} />}
           {partLine && <polyline className="trade-part" points={partLine} clipPath={`url(#${clip}c)`} />}
           {probe !== null && <g className="trade-probe" pointerEvents="none">
             <line x1={x(probe)} x2={x(probe)} y1={top} y2={bottom} />
             <circle cx={x(probe)} cy={y(ready.pnl(probe))} r="7" />
           </g>}
-          <text x={left + 6} y={top + 20}>{round(ceiling)}{ceiling < Math.max(...values) || !Number.isFinite(ready.maxProfit) ? ' or more' : ''}</text>
+          <text x={left + 6} y={top + 20}>{round(ceiling)}{ceiling < Math.max(...seen) || !Number.isFinite(ready.maxProfit) ? ' or more' : ''}</text>
           <text x={left + 6} y={y(0) - 6}>$0</text>
           {/* The loss is stated above; its label is drawn only where it has room under the zero line. */}
           {bottom - y(0) > 28 && <text x={left + 6} y={bottom - 5}>{round(floor)}</text>}
@@ -193,12 +205,13 @@ export function Trade({ probe, onProbe: setProbe, chance, expected, prepared, li
         </div> : <>
         <details className="trade-orders">
           <summary>{ready.legs.length} order{ready.legs.length === 1 ? '' : 's'}, {dollars(ready.fees + ready.ours)} in fees</summary>
-          <p className="hint">{!part ? 'Point at an order to see its part.' : part.side === 'buy'
+          <p className="hint">{!part ? 'Point at an order to see its part. Click it to see the trade without it.' : part.side === 'buy'
             ? <>Makes <b>{dollars(part.amount)}</b> per $1 {side} {formatPrice(part.option.strike)}. Costs {dollars(part.amount * part.price)}.</>
             : <>Loses <b>{dollars(part.amount)}</b> per $1 {side} {formatPrice(part.option.strike)}. Pays you {dollars(part.amount * part.price)} now.</>}</p>
           <table>
             <thead><tr><th scope="col">Side</th><th scope="col">Option</th><th scope="col">Amount</th><th scope="col">Price</th></tr></thead>
-            <tbody>{ready.legs.map(leg => <tr key={leg.option.name} tabIndex={0} aria-current={pointed === leg.option.name || undefined}
+            <tbody>{ready.legs.map(leg => <tr key={leg.option.name} tabIndex={0} aria-current={pointed === leg.option.name || undefined} data-off={off.includes(leg.option.name) || undefined}
+              onClick={() => flip(leg.option.name)} onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); flip(leg.option.name) } }}
               onPointerMove={() => setPointed(leg.option.name)} onPointerLeave={event => event.pointerType === 'mouse' && setPointed(null)}
               onFocus={() => setPointed(leg.option.name)} onBlur={() => setPointed(null)}>
               <td className={leg.side}>{leg.side === 'buy' ? 'Buy' : 'Sell'}</td>
@@ -207,6 +220,7 @@ export function Trade({ probe, onProbe: setProbe, chance, expected, prepared, li
               <td>${leg.price.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: Math.max(2, Math.ceil(-Math.log10(tick))) })}</td>
             </tr>)}</tbody>
           </table>
+          {spread && <p className="hint trade-sum" role="status">Without {dropped.length === 1 ? 'that order' : `those ${dropped.length} orders`}: max loss <b>{open(spread, -1) ? 'no limit' : round(Math.max(0, -Math.min(...spread)))}</b>, max profit <b>{open(spread, 1) ? 'no limit' : round(Math.max(...spread))}</b>, drawn as the dashed line. All {ready.legs.length} orders are still sent.</p>}
           <p className="hint trade-sum">{changing ? 'Together these orders turn your position into the line above.' : <>
             {buys === 1 ? 'The buy pays' : `The ${buys} buys pay`} where you see more chance than the market.{' '}
             {sells.length > 0 && <>{sells.length === 1 ? 'The sell brings' : `The ${sells.length} sells bring`} in {dollars(sells.reduce((sum, leg) => sum + leg.amount * leg.price, 0))} now by giving up profit where you see less.{' '}</>}
